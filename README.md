@@ -226,7 +226,21 @@ POST   /v1/inboxes/{inbox}/webhooks       :key   届くのは index だけ
 
 ## テストと native qualification
 
-旧 `npm test` は kbb/Sci と表示されるが、依存解決で nbb と JVM を起動するため
+Mail Relay Phase 1 M3 は `pnpm install --frozen-lockfile --ignore-scripts` の後に
+`pnpm run check:m3` で検証する（Node 24 と pnpm 10.17.1）。Maker が定義する
+`MailboxInbox` と `RelayKey` の型付き SDK を別々のディレクトリに二度生成し、
+ファイル名と内容を比較する。検査には型チェックと合成データだけを使う `mail.inbox`
+の実行テストが含まれる。
+
+`createMailInbox` はローカルの Semantic UI ハンドラーで、認証済みの actor と
+受信箱所有者の root 署名を検証するホスト能力を受け取る。`mail.inbox.open` は
+既存の受信箱の暗号文参照をページ単位で表示する。閉鎖と鍵ローテーションは、
+対象・引数・actor・revision・有効期限に結び付けた確認カードを署名してから実行する。
+両操作は生成メタデータを使った契約検査を行い、明示的に OSDK client を渡した場合は
+`$validateOnly` も通す。ローカルでは受信箱と鍵の世代をメモリ上で更新する。
+実際の認証鍵の発行・失効や live Worker への接続は別の native 統合で行う。
+
+旧 kbb/Sci テストは依存解決で nbb と JVM を起動するため
 acceptance gate から退役した。JVM・nbb・shadow-cljs を fallback にしない。
 
 必要な正規 gate は Amu selfhost + Kotoba native であり、forbidden launcher の
@@ -250,8 +264,8 @@ Svix 署名を**本物の HMAC で作って**投げ、通ったものが Email R
 ## ビルドとデプロイ
 
 ```bash
-npm run build               # amu compile --target wasm32-browser worker -> out/worker.js
-npx wrangler deploy
+pnpm run build              # amu compile --target wasm32-browser worker -> out/worker.js
+pnpm exec wrangler deploy
 ```
 
 デプロイの前に要るもの（**まだ入っていない**）:
