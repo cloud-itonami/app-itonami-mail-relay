@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "outDir": "../out/mail-m3",
+    "rootDir": ".."
+  },
+  "include": ["*.mts", "sdk/**/*.ts", "../src/mail_relay/*.ts", "../test/mail-inbox.test.ts"]
+}
