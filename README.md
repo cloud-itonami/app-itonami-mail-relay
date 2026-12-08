@@ -240,6 +240,8 @@ Mail Relay Phase 1 M3 は `pnpm install --frozen-lockfile --ignore-scripts` の�
 `$validateOnly` も通す。ローカルでは受信箱と鍵の世代をメモリ上で更新する。
 実際の認証鍵の発行・失効や live Worker への接続は別の native 統合で行う。
 
+ヘッドレス Chrome による Semantic UI ランタイムテストは `pnpm run test:browser`（`CHROME_BIN` または Chrome channel、外部オリジン遮断）で実行する。
+
 旧 kbb/Sci テストは依存解決で nbb と JVM を起動するため
 acceptance gate から退役した。JVM・nbb・shadow-cljs を fallback にしない。
 
