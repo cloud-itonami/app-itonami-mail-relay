@@ -16,7 +16,22 @@ import type {
 } from '@osdk/client';
 
 export namespace RelayKey {
-  export type PropertyKeys = 'generation' | 'inboxId' | 'keyGroup' | 'keyId';
+  export type PropertyKeys =
+    | 'canonicalTargetId'
+    | 'createdAt'
+    | 'egressPermitted'
+    | 'entityId'
+    | 'executionMode'
+    | 'generation'
+    | 'governanceStatus'
+    | 'isCurrent'
+    | 'keyGroup'
+    | 'keyId'
+    | 'ontologyVerificationState'
+    | 'publicKeyFingerprint'
+    | 'repositoryAnchorId'
+    | 'updatedAt'
+    | 'validationDigest';
 
   export interface Links {
     readonly mailboxInbox: $SingleLinkAccessor<MailboxInbox>;
@@ -26,15 +41,51 @@ export namespace RelayKey {
     /**
      *   property status: active
      *
+     *   display name: 'CanonicalTargetId'
+     */
+    readonly canonicalTargetId: $PropType['string'] | undefined;
+    /**
+     *   property status: active
+     *
+     *   display name: 'CreatedAt'
+     */
+    readonly createdAt: $PropType['timestamp'] | undefined;
+    /**
+     *   property status: active
+     *
+     *   display name: 'EgressPermitted'
+     */
+    readonly egressPermitted: $PropType['boolean'] | undefined;
+    /**
+     *   property status: active
+     *
+     *   display name: 'EntityId'
+     */
+    readonly entityId: $PropType['string'];
+    /**
+     *   property status: active
+     *
+     *   display name: 'ExecutionMode'
+     */
+    readonly executionMode: $PropType['string'] | undefined;
+    /**
+     *   property status: active
+     *
      *   display name: 'Generation'
      */
     readonly generation: $PropType['integer'] | undefined;
     /**
      *   property status: active
      *
-     *   display name: 'InboxId'
+     *   display name: 'GovernanceStatus'
      */
-    readonly inboxId: $PropType['string'] | undefined;
+    readonly governanceStatus: $PropType['string'] | undefined;
+    /**
+     *   property status: active
+     *
+     *   display name: 'IsCurrent'
+     */
+    readonly isCurrent: $PropType['boolean'] | undefined;
     /**
      *   property status: active
      *
@@ -46,7 +97,37 @@ export namespace RelayKey {
      *
      *   display name: 'KeyId'
      */
-    readonly keyId: $PropType['string'];
+    readonly keyId: $PropType['string'] | undefined;
+    /**
+     *   property status: active
+     *
+     *   display name: 'OntologyVerificationState'
+     */
+    readonly ontologyVerificationState: $PropType['string'] | undefined;
+    /**
+     *   property status: active
+     *
+     *   display name: 'PublicKeyFingerprint'
+     */
+    readonly publicKeyFingerprint: $PropType['string'] | undefined;
+    /**
+     *   property status: active
+     *
+     *   display name: 'RepositoryAnchorId'
+     */
+    readonly repositoryAnchorId: $PropType['string'] | undefined;
+    /**
+     *   property status: active
+     *
+     *   display name: 'UpdatedAt'
+     */
+    readonly updatedAt: $PropType['timestamp'] | undefined;
+    /**
+     *   property status: active
+     *
+     *   display name: 'ValidationDigest'
+     */
+    readonly validationDigest: $PropType['string'] | undefined;
   }
   export type StrictProps = Props;
 
@@ -68,16 +149,16 @@ export interface RelayKey extends $ObjectTypeDefinition {
   osdkMetadata: typeof $osdkMetadata;
   type: 'object';
   apiName: 'RelayKey';
-  primaryKeyApiName: 'keyId';
+  primaryKeyApiName: 'entityId';
   primaryKeyType: 'string';
   __DefinitionMetadata?: {
     objectSet: RelayKey.ObjectSet;
     props: RelayKey.Props;
     linksType: RelayKey.Links;
     strictProps: RelayKey.StrictProps;
-    requiredProps: 'keyId';
+    requiredProps: 'entityId';
     apiName: 'RelayKey';
-    description: undefined;
+    description: 'A cryptographic key pair generation bound to a mailbox inbox, used for sealing and key rotation.';
     displayName: 'Relay Key';
     icon: {
       type: 'blueprint';
@@ -85,15 +166,49 @@ export interface RelayKey extends $ObjectTypeDefinition {
       name: 'cube';
     };
     implements: [];
-    interfaceMap: {};
-    inverseInterfaceMap: {};
+    interfaceMap: {
+      'gov.DomainGovernedArtifact': {};
+    };
+    inverseInterfaceMap: {
+      'gov.DomainGovernedArtifact': {};
+    };
     links: {
       mailboxInbox: $ObjectMetadata.Link<MailboxInbox, false>;
     };
     pluralDisplayName: '';
-    primaryKeyApiName: 'keyId';
+    primaryKeyApiName: 'entityId';
     primaryKeyType: 'string';
     properties: {
+      /**
+       *   property status: active
+       *
+       *   display name: 'CanonicalTargetId'
+       */
+      canonicalTargetId: $PropertyDef<'string', 'nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'CreatedAt'
+       */
+      createdAt: $PropertyDef<'timestamp', 'nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'EgressPermitted'
+       */
+      egressPermitted: $PropertyDef<'boolean', 'nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'EntityId'
+       */
+      entityId: $PropertyDef<'string', 'non-nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'ExecutionMode'
+       */
+      executionMode: $PropertyDef<'string', 'nullable', 'single'>;
       /**
        *   property status: active
        *
@@ -103,9 +218,15 @@ export interface RelayKey extends $ObjectTypeDefinition {
       /**
        *   property status: active
        *
-       *   display name: 'InboxId'
+       *   display name: 'GovernanceStatus'
        */
-      inboxId: $PropertyDef<'string', 'nullable', 'single'>;
+      governanceStatus: $PropertyDef<'string', 'nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'IsCurrent'
+       */
+      isCurrent: $PropertyDef<'boolean', 'nullable', 'single'>;
       /**
        *   property status: active
        *
@@ -117,11 +238,41 @@ export interface RelayKey extends $ObjectTypeDefinition {
        *
        *   display name: 'KeyId'
        */
-      keyId: $PropertyDef<'string', 'non-nullable', 'single'>;
+      keyId: $PropertyDef<'string', 'nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'OntologyVerificationState'
+       */
+      ontologyVerificationState: $PropertyDef<'string', 'nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'PublicKeyFingerprint'
+       */
+      publicKeyFingerprint: $PropertyDef<'string', 'nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'RepositoryAnchorId'
+       */
+      repositoryAnchorId: $PropertyDef<'string', 'nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'UpdatedAt'
+       */
+      updatedAt: $PropertyDef<'timestamp', 'nullable', 'single'>;
+      /**
+       *   property status: active
+       *
+       *   display name: 'ValidationDigest'
+       */
+      validationDigest: $PropertyDef<'string', 'nullable', 'single'>;
     };
     rid: 'ri.RelayKey';
     status: 'ACTIVE';
-    titleProperty: 'keyGroup';
+    titleProperty: 'entityId';
     type: 'object';
     visibility: undefined;
   };
@@ -131,7 +282,7 @@ export const RelayKey = {
   type: 'object',
   apiName: 'RelayKey',
   osdkMetadata: $osdkMetadata,
-  primaryKeyApiName: 'keyId',
+  primaryKeyApiName: 'entityId',
   primaryKeyType: 'string',
   internalDoNotUseMetadata: {
     rid: 'ri.RelayKey',
