@@ -1,0 +1,136 @@
+; Pure Kotoba S-form Companion Ontology for cloud-itonami/app-itonami-mail-relay
+; Conforms to kotoba/oac/v1 S-form (zero EDN reader tags, Data != Authority).
+; Primary executable OSDK SSOT: osdk/ontology.mts + osdk/runtime.mts
+
+(ontology cloud.itonami.itonamimailrelay.ontology
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active-companion)
+  (:verification-state :hypothesis)
+  (:as-of "2026-12-16")
+  (:authority "cloud-itonami/app-itonami-mail-relay")
+  (:iri-base "https://itonami.cloud/ns/itonami-mail-relay#")
+  (:imports ["lang/ontology-as-code.kotoba" "west-manifest/docs/process-cycle/ontology/oac/governance-core.kotoba" "itonami/ontology/oac-keisan-shushu.kotoba"])
+
+  (class :itonami-mail-relay/MailboxInbox
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-mail-relay/entityId)
+    (:required [:itonami-mail-relay/entityId :itonami-mail-relay/inboxId :itonami-mail-relay/status :itonami-mail-relay/revision :itonami-mail-relay/personaId :itonami-mail-relay/openedAt :itonami-mail-relay/closedAt])
+    (:invariant "An inbox must be in exactly one of the states: open, closed, or rotating. A closed inbox cannot transition back to open without explicit re-")
+    (:meaning "governs"))
+
+  (class :itonami-mail-relay/RelayKey
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-mail-relay/entityId)
+    (:required [:itonami-mail-relay/entityId :itonami-mail-relay/keyId :itonami-mail-relay/keyGroup :itonami-mail-relay/generation :itonami-mail-relay/publicKeyFingerprint :itonami-mail-relay/isCurrent])
+    (:invariant "At most one RelayKey generation is current per MailboxInbox. Rotation increments generation and deactivates the prior generation.")
+    (:meaning "governs"))
+
+  (class :itonami-mail-relay/SealedMessage
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-mail-relay/entityId)
+    (:required [:itonami-mail-relay/entityId :itonami-mail-relay/cid :itonami-mail-relay/sourceChannel :itonami-mail-relay/sealedAt :itonami-mail-relay/personaAddress :itonami-mail-relay/isDecrypted :itonami-mail-relay/sizeBytes])
+    (:invariant "Every SealedMessage must have a non-empty CID and a sealedAt timestamp. A message cannot be marked decrypted without a valid key generation.")
+    (:meaning "governs"))
+
+  (class :itonami-mail-relay/OutboundMessage
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-mail-relay/entityId)
+    (:required [:itonami-mail-relay/entityId :itonami-mail-relay/resendMessageId :itonami-mail-relay/fromPersona :itonami-mail-relay/toAddress :itonami-mail-relay/dispatchedAt :itonami-mail-relay/admissionApproved :itonami-mail-relay/retryCount])
+    (:invariant "Each RelayPersona must have a unique fromAddress across all active personas within the same MailboxInbox.")
+    (:meaning "governs"))
+
+  (class :itonami-mail-relay/RelayPersona
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-mail-relay/entityId)
+    (:required [:itonami-mail-relay/entityId :itonami-mail-relay/personaId :itonami-mail-relay/displayName :itonami-mail-relay/fromAddress :itonami-mail-relay/authorityLevel :itonami-mail-relay/isActive])
+    (:invariant "An AdmissionPolicy must be enforced before any SealedMessage is created for the associated MailboxInbox. Unenforced policies must not produc")
+    (:meaning "governs"))
+
+  (class :itonami-mail-relay/AdmissionPolicy
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-mail-relay/entityId)
+    (:required [:itonami-mail-relay/entityId :itonami-mail-relay/policyId :itonami-mail-relay/acceptRule :itonami-mail-relay/personaMapping :itonami-mail-relay/retentionDays :itonami-mail-relay/isEnforced])
+    (:invariant "Data != Authority; requires VALIDATE_ONLY before execution.")
+    (:meaning "A policy governing whether an inbound message is accepted, which persona it maps to, and what is retained."))
+
+  (relation :itonami-mail-relay/inboxHasRelayKeys
+    (:from :itonami-mail-relay/MailboxInbox)
+    (:to :itonami-mail-relay/RelayKey)
+    (:foreign-key :itonami-mail-relay/entityId))
+
+  (relation :itonami-mail-relay/inboxReceivesMessages
+    (:from :itonami-mail-relay/MailboxInbox)
+    (:to :itonami-mail-relay/SealedMessage)
+    (:foreign-key :itonami-mail-relay/entityId))
+
+  (relation :itonami-mail-relay/inboxDispatchesOutbound
+    (:from :itonami-mail-relay/MailboxInbox)
+    (:to :itonami-mail-relay/OutboundMessage)
+    (:foreign-key :itonami-mail-relay/entityId))
+
+  (relation :itonami-mail-relay/inboxUsesPersona
+    (:from :itonami-mail-relay/MailboxInbox)
+    (:to :itonami-mail-relay/RelayPersona)
+    (:foreign-key :itonami-mail-relay/entityId))
+
+  (relation :itonami-mail-relay/personaGovernsAdmission
+    (:from :itonami-mail-relay/RelayPersona)
+    (:to :itonami-mail-relay/AdmissionPolicy)
+    (:foreign-key :itonami-mail-relay/entityId))
+
+  (cross-relation :itonami-mail-relay/itonamiMailRelayToRepositoryAnchor
+    (:from :itonami-mail-relay/MailboxInbox)
+    (:target-ontology "west-manifest.governance-core")
+    (:to :gov/RepositoryAnchor)
+    (:foreign-key :itonami-mail-relay/repositoryAnchorId))
+
+  (cross-relation :itonami-mail-relay/itonamiMailRelayToCanonicalParent
+    (:from :itonami-mail-relay/MailboxInbox)
+    (:target-ontology "itonami.oac.keisan.shushu")
+    (:to :oac/SekaiShushuDomain)
+    (:foreign-key :itonami-mail-relay/canonicalTargetId))
+
+  (action :itonami-mail-relay/open-mail-inbox
+    (:target :itonami-mail-relay/MailboxInbox)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Opens a new agent mailbox inbox, initializing its state and generating the first relay key generation."))
+
+  (action :itonami-mail-relay/close-mail-inbox
+    (:target :itonami-mail-relay/MailboxInbox)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Closes an inbox, stopping acceptance of new mail and marking the inbox as inactive."))
+
+  (action :itonami-mail-relay/rotate-mail-key
+    (:target :itonami-mail-relay/RelayKey)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Generates a new key generation for the inbox, incrementing the generation counter and deactivating the previous key."))
+
+  (action :itonami-mail-relay/seal-inbound-message
+    (:target :itonami-mail-relay/SealedMessage)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Seals an incoming message at the edge, computing its CID and storing the encrypted blob in R2."))
+
+  (action :itonami-mail-relay/dispatch-outbound-message
+    (:target :itonami-mail-relay/OutboundMessage)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Dispatches an outbound message via Resend using the persona-determined From address."))
+
+)

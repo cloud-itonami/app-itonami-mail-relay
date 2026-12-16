@@ -1,11 +1,28 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2024",
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "NodeNext",
+    "moduleResolution": "NodeNext",
     "strict": true,
+    "noEmit": true,
     "skipLibCheck": true,
-    "outDir": "../out/mail-m3",
-    "rootDir": ".."
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "resolveJsonModule": true,
+    "types": [
+      "node"
+    ]
   },
-  "include": ["*.mts", "sdk/**/*.ts", "../src/mail_relay/*.ts", "../test/mail-inbox.test.ts"]
+  "include": [
+    "./*.mts"
+  ],
+  "exclude": [
+    "node_modules",
+    "sdk/dist"
+  ]
 }

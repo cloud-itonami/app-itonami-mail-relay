@@ -1,0 +1,94 @@
+{
+  "ontologyRid": "ri.ontology.main.ontology.cloud-itonami-app-itonami-mail-relay-v1",
+  "ontologyApiName": "cloudItonamiAppItonamiMailRelay",
+  "ontologySha256": "2c4363daa796a257bad0efd3e3a81454fc81113ef4e481c57efa436feff15f2c",
+  "ontologyMetadataSha256": "b7121497133275d6eaea0ef3f0d60e072b6a1d865096b98d504c39a2f165cb80",
+  "sdkTreeSha256": "9a684a3fbd476c2b11e11f852dd78ae14b83ef7dfda2fc32f614b5e18cf1f462",
+  "fileCount": 21,
+  "files": [
+    {
+      "path": "sdk/OntologyMetadata.ts",
+      "sha256": "4b1453ff2e25451111eab8310f9a79db34d5cb02f48a9658ffe30e388bcc348b"
+    },
+    {
+      "path": "sdk/index.ts",
+      "sha256": "730339fd592794ba2f28092669f182d3a095aca9fb16de96bbb19a101605e9e0"
+    },
+    {
+      "path": "sdk/ontology/actions.ts",
+      "sha256": "b996822378571eee8aba4008a5451a9b5b2c2835f8702467566342af5dace1cf"
+    },
+    {
+      "path": "sdk/ontology/actions/closeMailInbox.ts",
+      "sha256": "caaf88074ade57420a9f1c08807ae4f2fc4bf9ca5a02bf539c303ffb03383bfa"
+    },
+    {
+      "path": "sdk/ontology/actions/dispatchOutboundMessage.ts",
+      "sha256": "e71df0da0f5597dfe8d865c8beb9fd4e7ffaabe292ad1a60947e4f60e6277ab5"
+    },
+    {
+      "path": "sdk/ontology/actions/openMailInbox.ts",
+      "sha256": "b0ff69053b9584a604e1cf2f4598f1d3ae839bd799158904fe150c2f0cb9d033"
+    },
+    {
+      "path": "sdk/ontology/actions/rotateMailKey.ts",
+      "sha256": "bcd727711b45d5324e28ad089c1c424b01ba2e9de6260f0f76b855d92c7bd489"
+    },
+    {
+      "path": "sdk/ontology/actions/sealInboundMessage.ts",
+      "sha256": "74a211a03d43a509cd5328c69e26513b158de305eab706d614c4626b15639e47"
+    },
+    {
+      "path": "sdk/ontology/agents.ts",
+      "sha256": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881"
+    },
+    {
+      "path": "sdk/ontology/interfaces.ts",
+      "sha256": "880015bae18831f601d8d4b2bac91a534e2cc2b1b79c6e75658dbf90cf86e3b5"
+    },
+    {
+      "path": "sdk/ontology/interfaces/DomainGovernedArtifact.ts",
+      "sha256": "ac53fde8353c9801d02af7d3d3bfeb11ad11ae20d715e847a3bde7fb8a24ea8b"
+    },
+    {
+      "path": "sdk/ontology/objects.ts",
+      "sha256": "d0103b07e0301bfe09d4b2d764f5a2213bc4e4901079703f19fc01bc1d488f7a"
+    },
+    {
+      "path": "sdk/ontology/objects/AdmissionPolicy.ts",
+      "sha256": "dca4af3c0447c2b4c1782be4109356540853491c359d9e96c887b6e0309b554e"
+    },
+    {
+      "path": "sdk/ontology/objects/MailboxInbox.ts",
+      "sha256": "1e6b85ce66b5a23f20fe659b776258577d1afafce869342c85876150cd46b61b"
+    },
+    {
+      "path": "sdk/ontology/objects/OutboundMessage.ts",
+      "sha256": "6c30d9ee8e1252f764f0fabf7b101aa6173aef6a0f1be84c7bf88695ac7389d2"
+    },
+    {
+      "path": "sdk/ontology/objects/RelayKey.ts",
+      "sha256": "58ac565a59e99926042435130a3f3e02e6a4c13ca3e49cbb5bcd9c6c106ec22c"
+    },
+    {
+      "path": "sdk/ontology/objects/RelayPersona.ts",
+      "sha256": "7327b3798492151d338ab7d1f0e61b7b24bc546768c923d0f328cb2179164a48"
+    },
+    {
+      "path": "sdk/ontology/objects/RepositoryAnchor.ts",
+      "sha256": "a8194ec9aaf832836f2d14dbde6039c560d075542554b3da534edb59a785a064"
+    },
+    {
+      "path": "sdk/ontology/objects/SealedMessage.ts",
+      "sha256": "f3beff42a1164890290c97aed66a67705734f0799abf197cb3e2380c86109607"
+    },
+    {
+      "path": "sdk/ontology/objects/SekaiShushuDomain.ts",
+      "sha256": "348cf41c310b65946dae64ac5f0050910d4d42ac72ebc2aeee8b26800b98e060"
+    },
+    {
+      "path": "sdk/ontology/queries.ts",
+      "sha256": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881"
+    }
+  ]
+}
