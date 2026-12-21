@@ -966,6 +966,25 @@
    :webhook/create  (fn [{:keys [env inbox-state inbox body]}]
                       (op-webhook-create env inbox-state inbox body))
    :ito/get         (fn [{:keys [env params]}] (op-ito-get env (:root params)))
+   :dairi/channels  (fn [_ctx] (js/Promise.resolve
+                                  (json 200 {:ok true
+                                             :schema "dairi.mail-channel.v1"
+                                             :kimegoto "kimegoto-dairi-0034"
+                                             :scope "codex:AWAI-1233"
+                                             :channel {:id "meeru"
+                                                       :namae "meeru"
+                                                       :yobinaJa "メール"
+                                                       :kaikinJotai "live"
+                                                       :hakobi "SMTP/P2P relay.itonami.cloud"
+                                                       :kizon "cloud-itonami/app-itonami-mail-relay"
+                                                       :mukashiMichi "/v1/inboxes"}
+                                             :capabilities [{:nouryoku "hiraku" :jotai "live" :michi "/v1/inboxes" :requiresOwner false}
+                                                            {:nouryoku "tojiru" :jotai "live" :michi "/v1/inboxes/{id}/close" :requiresOwner false}
+                                                            {:nouryoku "kaeru" :jotai "live" :michi "/v1/inboxes/{id}/keys/rotate" :requiresOwner false}
+                                                            {:nouryoku "kao" :jotai "live" :michi "/v1/inboxes/{id}/personas" :requiresOwner false}
+                                                            {:nouryoku "ukeire" :jotai "live" :michi "/v1/inboxes/{id}/messages" :requiresOwner false}
+                                                            {:nouryoku "ichiran" :jotai "live" :michi "/v1/dairi/channels" :requiresOwner false}]
+                                             :gates ["phone-channel" "payment-channel"]})))
    :nuno/receive    (fn [{:keys [env body]}] (op-nuno-receive env body))})
 
 (defn- run-op [ctx]

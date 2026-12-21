@@ -4,6 +4,9 @@
   "compatibility_date": "2026-08-14",
   "account_id": "4da88288dc30d9ee257f319d3c33ecf0",
   "workers_dev": false,
+  "routes": [
+    { "pattern": "relay.itonami.cloud/v1/dairi/*", "zone_name": "itonami.cloud" }
+  ],
   "observability": { "enabled": false },
   "vars": {
     "ALLOWED_INBOUND_DOMAINS": "email.awai.network",
