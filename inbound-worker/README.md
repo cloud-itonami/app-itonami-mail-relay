@@ -1,0 +1,25 @@
+# awai-email-inbound
+
+Minimal inbound-only Cloudflare Email Worker for `email.awai.network`.
+It does not replace or modify the live `app-mail-relay` worker at
+`relay.itonami.cloud`. It reads the same `RELAY_DIR` KV namespace and
+`MAIL_BUCKET` R2 bucket, maps `local@email.awai.network` to
+`local@mail.itonami.cloud`, and seals accepted mail with X25519 plus
+HKDF-SHA256 plus AES-256-GCM in the `envelope.seal` format used by
+`mail-relay.seal` (raw and parsed objects, plaintext digest inside the
+sealed parsed payload, CID over ciphertext only).
+
+The apex `awai.network` zone stays on Google Workspace. This worker is
+bound by Email Routing on the child zone `email.awai.network` once the
+owner completes the Enterprise Subdomain Setup delegation. Until that
+delegation exists, the worker accepts no live mail path; its only
+public surface is `GET /health`.
+
+## Checks
+
+```text
+pnpm install
+pnpm run typecheck
+pnpm test
+wrangler deploy --dry-run
+```

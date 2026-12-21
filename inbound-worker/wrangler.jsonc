@@ -1,0 +1,19 @@
+{
+  "name": "awai-email-inbound",
+  "main": "out/src/index.js",
+  "compatibility_date": "2026-08-14",
+  "account_id": "4da88288dc30d9ee257f319d3c33ecf0",
+  "workers_dev": false,
+  "observability": { "enabled": false },
+  "vars": {
+    "ALLOWED_INBOUND_DOMAINS": "email.awai.network",
+    "CANONICAL_MAIL_DOMAIN": "mail.itonami.cloud",
+    "MAX_MESSAGE_BYTES": "26214400"
+  },
+  "kv_namespaces": [
+    { "binding": "RELAY_DIR", "id": "0294a631b99f49348beb5f407e2e2355" }
+  ],
+  "r2_buckets": [
+    { "binding": "MAIL_BUCKET", "bucket_name": "itonami-mail-relay" }
+  ]
+}
