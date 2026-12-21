@@ -75,7 +75,11 @@
     :basis "誰から届いたか。想定外の差出人は、そのアドレスが漏れたか売られた証拠になりうる"}
 
    {:method :post   :path "/v1/inboxes/{inbox}/webhooks"       :auth :key
-    :op :webhook/create}])
+    :op :webhook/create}
+
+   {:method :get    :path "/v1/dairi/channels"                 :auth :none
+    :op :dairi/channels :novel true
+    :basis "dairi (代理) mail channel listing (AWAI-1233, Kimegoto ADR-0034). Read-only and public; reveals no presence or peer."}])
 
 (defn- segments [path]
   (remove str/blank? (str/split path #"/")))
