@@ -58,8 +58,17 @@
   (when-let [at (str/last-index-of address "@")]
     (let [d (subs address (inc at))] (when (not-empty d) d))))
 
+(def default-recipient-domains
+  "この relay が受信を認めるドメインの閉じた集合 (AWAI-4651)。
+  `mail.itonami.cloud` は従来の組み立て面、`email.awai.network` は
+  Cloudflare Email Routing でこの Worker に向けるサブドメイン面。
+  apex `awai.network` 自体は Google Workspace のままなので含めない。"
+  #{"mail.itonami.cloud" "email.awai.network"})
+
 (defn admit
   "ネットワークから受けた 1 通を、そもそも受けてよいか。
+
+  ドメインの閉じた集合は逆引きより前に見る。未登録ドメインは `resolve` を呼ぶ前に弾く。
 
   `resolve` は host が持つ逆引き —— `address -> {:inbox id :kind :persona|:base}`
   または nil。account registry に持たせないのは、registry が inbox id を
@@ -87,13 +96,6 @@
 
       :else
       {:mail-relay/accept (assoc hit :address address)})))
-
-(def default-recipient-domains
-  "この relay が受信を認めるドメインの閉じた集合 (AWAI-4651)。
-  `mail.itonami.cloud` は従来の組み立て面、`email.awai.network` は
-  Cloudflare Email Routing でこの Worker に向けるサブドメイン面。
-  apex `awai.network` 自体は Google Workspace のままなので含めない。"
-  #{"mail.itonami.cloud" "email.awai.network"})
 
 (defn- persona-reject-reason [reason]
   (case reason

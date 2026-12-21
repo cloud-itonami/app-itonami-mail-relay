@@ -728,3 +728,36 @@
                    (is (= :mail-relay.inbound/unlisted-domain (:rejected result)))
                    (done)))
           (.catch (fn [e] (is false (str "threw: " (.-message e))) (done))))))))
+
+;; ------------------------------------------------------ AWAI-4651 domain gate before KV
+
+(deftest canonical-address-rejects-malformed-local
+  (testing "multiple @ does not mis-rewrite"
+    (is (= "a@b@email.awai.network"
+           (worker/canonical-address "a@b@email.awai.network"))))
+  (testing "missing local does not rewrite"
+    (is (= "@email.awai.network"
+           (worker/canonical-address "@email.awai.network")))))
+
+(deftest save-raw-domain-gate-before-kv
+  (async done
+    (let [lookups (atom 0)
+          base (fakes/env :MAIL_RECEIVING_DOMAINS "mail.itonami.cloud")
+          counting-kv #js {:get (fn [k & _] (swap! lookups inc) (.get (.-RELAY_DIR base) k))
+                           :put (fn [k v] (.put (.-RELAY_DIR base) k v))}]
+      (aset base "RELAY_DIR" counting-kv)
+      (-> (worker/save-raw! base {:to "box@email.awai.network" :from "offers@example.com"
+                                   :raw (message-to "box@email.awai.network")
+                                   :received-at "2026-08-28T00:00:00Z"})
+          (.then (fn [result]
+                   (is (= :mail-relay.inbound/unlisted-domain (:rejected result))
+                       (str "removed subdomain must reject: " (pr-str result)))
+                   (is (= 0 @lookups) "unlisted domain must not touch KV")
+                   (worker/save-raw! base {:to "box@evil.example" :from "offers@example.com"
+                                           :raw (message-to "box@evil.example")
+                                           :received-at "2026-08-28T00:00:00Z"})))
+          (.then (fn [result]
+                   (is (= :mail-relay.inbound/unlisted-domain (:rejected result)))
+                   (is (= 0 @lookups) "evil.example must not touch KV")
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " (.-message e))) (done)))))))

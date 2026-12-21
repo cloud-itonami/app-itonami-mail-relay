@@ -84,12 +84,17 @@
 
 (defn canonical-address
   "`local@email.awai.network` を、既存の箱が登録されている
-  `local@mail.itonami.cloud` へ写す。写せるのはこの 1 サブドメインだけ。"
+  `local@mail.itonami.cloud` へ写す。写せるのはこの 1 サブドメインだけ。
+  末尾の `@` 位置で割るので、 `@` を複数含む不正なアドレスは写さない。"
   [address]
-  (let [local (some-> (.split (str address) "@") first)]
-    (if (and local (= subdomain-inbound-domain (inbound/recipient-domain address)))
-      (str local "@" mail-domain)
-      address)))
+  (let [a (str address)
+        at (str/last-index-of a "@")]
+    (if (and at (= subdomain-inbound-domain (inbound/recipient-domain a)))
+      (let [local (subs a 0 at)]
+        (if (and (not-empty local) (nil? (str/index-of local "@")))
+          (str local "@" mail-domain)
+          a))
+      a)))
 
 ;; ------------------------------------------------------------ 応答
 
@@ -327,18 +332,29 @@
   『受理したが無視した webhook』に変えてよいが、この境界を迂回はできない。"
   [^js env {:keys [to from raw received-at size]}]
   (let [address (inbound/normalize-address to)
-        canonical (when address (canonical-address address))]
-    (-> (resolve-address env address)
-        (.then
-         (fn [hit]
-           (let [{:keys [:mail-relay/accept :mail-relay/reject]}
-                 (inbound/admit {:to canonical :size (or size (count raw))
-                                 :domains (recipient-domains env)
-                                 :resolve (constantly hit)})]
-             (if reject
-               {:rejected reject}
-               (route-and-store! env accept {:from from :raw raw
-                                             :received-at (or received-at (iso-now))}))))))))
+        allowed (recipient-domains env)
+        domain (when address (inbound/recipient-domain address))]
+    ;; ドメイン制限は KV 逆引きより前。未登録ドメインは KV に触れず弾く。
+    ;; `email.awai.network` の別名展開も、許可集合に入っているときだけ。
+    (if (or (nil? address) (not (contains? allowed domain)))
+      (js/Promise.resolve
+       {:rejected (if (nil? address)
+                    :mail-relay.inbound/unparseable-recipient
+                    :mail-relay.inbound/unlisted-domain)})
+      (let [canonical (if (= domain subdomain-inbound-domain)
+                        (canonical-address address)
+                        address)]
+        (-> (resolve-address env canonical)
+            (.then
+             (fn [hit]
+               (let [{:keys [:mail-relay/accept :mail-relay/reject]}
+                     (inbound/admit {:to canonical :size (or size (count raw))
+                                     :domains allowed
+                                     :resolve (constantly hit)})]
+                 (if reject
+                   {:rejected reject}
+                   (route-and-store! env accept {:from from :raw raw
+                                                 :received-at (or received-at (iso-now))}))))))))))
 
 (defn handle-email
   "Cloudflare Email Routing の `email` ハンドラ。
