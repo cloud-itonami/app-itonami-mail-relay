@@ -27,6 +27,7 @@ import { unb64url, sealRaw, sha256Hex, objectIdFor, b64url } from "./seal.js";
 import { bytesToBinaryString, parseMime, messageParts } from "./mime.js";
 import { SCHEMA, indexEdn, objectKeys, shortDigest, cidForDigest, CID_COVERS, sealedPayload, kwOf } from "./store.js";
 import { toEdn } from "./edn.js";
+import { handleDairiMailRequest } from "./dairi-channels.js";
 
 export interface Env {
   RELAY_DIR: KVNamespace;
@@ -335,6 +336,8 @@ function messagePartsSafe(binaryString: string): Record<string, unknown> {
 export default {
   async email(message: InboundMessage, env: Env): Promise<void> { await handleEmail(message, env); },
   async fetch(request: Request): Promise<Response> {
+    const dairi = handleDairiMailRequest(request);
+    if (dairi) return dairi;
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
       return new Response(JSON.stringify({ ok: true, service: "awai-email-inbound", allowedDomains: ["email.awai.network"], zeroAccess: true }), { status: 200, headers: { "content-type": "application/json" } });

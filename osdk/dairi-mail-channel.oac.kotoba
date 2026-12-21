@@ -1,0 +1,16 @@
+; dairi mail channel companion (Bot item 1233, codex:AWAI-1233).
+; Canonical presence ontology (Dairi, Kyoku, Kao, Makase, Kimegoto ADR-0034)
+; lives in cloud-itonami/itonami ontology/dairi-ontology.kotoba (PR #177).
+; This file binds the existing mail-relay objects to the meeru channel type.
+(ontology itonami.mail-dairi-channel
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active)
+  (:as-of "2026-12-22")
+  (:handan-scope "codex:AWAI-1233")
+  (:authority "cloud-itonami/app-itonami-mail-relay")
+  (:kimegoto "kimegoto-dairi-0034")
+  (:channel-type "meeru")
+  (:legacy-prefix "/v1/inboxes")
+  (:dairi-route "/v1/dairi/channels")
+  (:objects [MailboxInbox RelayKey RelayPersona SealedMessage OutboundMessage AdmissionPolicy]))
