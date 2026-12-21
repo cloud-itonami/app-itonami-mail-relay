@@ -69,6 +69,28 @@
   From はここで組み立てられる。"
   (or (.-MAIL_DOMAIN js/process.env) "mail.itonami.cloud"))
 
+(def subdomain-inbound-domain
+  "Cloudflare Email Routing でこの Worker に向けるサブドメイン面 (AWAI-4651)。
+  apex `awai.network` は Google Workspace のまま変えない。"
+  "email.awai.network")
+
+(defn recipient-domains
+  "受信を認めるドメインの閉じた集合。`MAIL_RECEIVING_DOMAINS` (カンマ区切り)
+  があればそちらを正とし、無ければ純層の既定集合を使う。"
+  [^js env]
+  (if-let [configured (some-> (.-MAIL_RECEIVING_DOMAINS env) str not-empty)]
+    (set (->> (.split configured ",") (map #(.toLowerCase (.trim %))) (remove empty?)))
+    inbound/default-recipient-domains))
+
+(defn canonical-address
+  "`local@email.awai.network` を、既存の箱が登録されている
+  `local@mail.itonami.cloud` へ写す。写せるのはこの 1 サブドメインだけ。"
+  [address]
+  (let [local (some-> (.split (str address) "@") first)]
+    (if (and local (= subdomain-inbound-domain (inbound/recipient-domain address)))
+      (str local "@" mail-domain)
+      address)))
+
 ;; ------------------------------------------------------------ 応答
 
 (defn- json [status body]
@@ -170,7 +192,10 @@
 (defn- load-inbox [env id] (kv-get env (str "inbox:" id)))
 
 (defn- resolve-address [env address]
-  (kv-get env (str "address:" address)))
+  (let [canonical (canonical-address address)]
+    (-> (kv-get env (str "address:" canonical))
+        (.then (fn [hit] (or hit (when (not= canonical address)
+                                   (kv-get env (str "address:" address)))))))))
 
 (defn- registry-for-inbox
   "inbox の状態から、その account が入っている registry を引く。"
@@ -301,12 +326,14 @@
   Cloudflare Email Routing は rejected を SMTP の reject に、Resend は
   『受理したが無視した webhook』に変えてよいが、この境界を迂回はできない。"
   [^js env {:keys [to from raw received-at size]}]
-  (let [address (inbound/normalize-address to)]
+  (let [address (inbound/normalize-address to)
+        canonical (when address (canonical-address address))]
     (-> (resolve-address env address)
         (.then
          (fn [hit]
            (let [{:keys [:mail-relay/accept :mail-relay/reject]}
-                 (inbound/admit {:to to :size (or size (count raw))
+                 (inbound/admit {:to canonical :size (or size (count raw))
+                                 :domains (recipient-domains env)
                                  :resolve (constantly hit)})]
              (if reject
                {:rejected reject}

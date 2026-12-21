@@ -49,7 +49,14 @@
    :mail-relay.inbound/too-large             "Email Routing の上限を超えている"
    :mail-relay.inbound/account-closed        "箱が閉じている"
    :mail-relay.inbound/address-burned        "この顔は止められている"
-   :mail-relay.inbound/address-disabled      "この顔は停止中"})
+   :mail-relay.inbound/address-disabled      "この顔は停止中"
+   :mail-relay.inbound/unlisted-domain       "この relay が受けないドメイン"})
+
+(defn recipient-domain
+  "正規化済みアドレスからドメインを取り出す。@ が無ければ nil。"
+  [address]
+  (when-let [at (str/last-index-of address "@")]
+    (let [d (subs address (inc at))] (when (not-empty d) d))))
 
 (defn admit
   "ネットワークから受けた 1 通を、そもそも受けてよいか。
@@ -60,12 +67,17 @@
   全部その表を持ち歩くことになる。
 
   -> `{:mail-relay/accept {…}}` / `{:mail-relay/reject reason}`"
-  [{:keys [to size resolve]}]
+  [{:keys [to size resolve domains]}]
   (let [address (normalize-address to)
+        domain (when address (recipient-domain address))
+        allowed (or domains default-recipient-domains)
         hit (when address (resolve address))]
     (cond
       (nil? address)
       {:mail-relay/reject :mail-relay.inbound/unparseable-recipient}
+
+      (not (contains? allowed domain))
+      {:mail-relay/reject :mail-relay.inbound/unlisted-domain}
 
       (nil? hit)
       {:mail-relay/reject :mail-relay.inbound/unknown-address}
@@ -75,6 +87,13 @@
 
       :else
       {:mail-relay/accept (assoc hit :address address)})))
+
+(def default-recipient-domains
+  "この relay が受信を認めるドメインの閉じた集合 (AWAI-4651)。
+  `mail.itonami.cloud` は従来の組み立て面、`email.awai.network` は
+  Cloudflare Email Routing でこの Worker に向けるサブドメイン面。
+  apex `awai.network` 自体は Google Workspace のままなので含めない。"
+  #{"mail.itonami.cloud" "email.awai.network"})
 
 (defn- persona-reject-reason [reason]
   (case reason

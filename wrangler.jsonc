@@ -18,5 +18,8 @@
     // ここを読んでも 1 通も開けないことが、封を edge でする理由そのもの。
     { "binding": "RELAY_DIR", "id": "0294a631b99f49348beb5f407e2e2355" }
   ],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "vars": {
+    "MAIL_RECEIVING_DOMAINS": "mail.itonami.cloud,email.awai.network"
+  }
 }

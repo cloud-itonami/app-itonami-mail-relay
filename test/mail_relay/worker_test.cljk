@@ -687,3 +687,44 @@
                    (ito-at (:envs @st) (first urls) (:did @(:me (:w @st))))))
           (.then (fn [m] (is (nil? (:head m)) "保持していない") (done)))
           (.catch (fn [e] (is false (str "threw: " (.-message e) "\n" (.-stack e))) (done)))))))
+
+;; ------------------------------------------------------ AWAI-4651 subdomain
+
+(deftest email-awai-network-alias
+  (testing "canonical-address は email.awai.network の local を mail.itonami.cloud へ写す"
+    (is (= "box@mail.itonami.cloud"
+           (worker/canonical-address "box@email.awai.network"))))
+  (testing "他のドメインは写さない"
+    (is (= "box@evil.example"
+           (worker/canonical-address "box@evil.example"))))
+  (testing "受信ドメイン既定は閉じた集合"
+    (is (= #{"mail.itonami.cloud" "email.awai.network"}
+           (worker/recipient-domains (fake-env))))))
+
+(deftest subdomain-inbound-stores-on-canonical-persona
+  (async done
+    (let [state (atom {}) env* (atom nil)]
+      (-> (world {} :RESEND_API_KEY "re_test" :RESEND_FETCH (fakes/resend-send-ok))
+          (.then (fn [w] (reset! env* (:env w)) (box! w "203.0.113.77")))
+          (.then (fn [box]
+                   (let [persona (:address box)
+                         local (first (str/split persona #"@"))
+                         alias (str local "@email.awai.network")]
+                     (swap! state assoc :alias alias)
+                     (worker/save-raw! @env* {:to alias :from "offers@example.com"
+                                              :raw (message-to alias)
+                                              :received-at "2026-08-28T00:00:00Z"})))
+          (.then (fn [result]
+                   (is (:stored result) (str "subdomain alias rejected: " (pr-str result)))
+                   (worker/save-raw! @env* {:to "ghost@email.awai.network" :from "offers@example.com"
+                                            :raw (message-to "ghost@email.awai.network")
+                                            :received-at "2026-08-28T00:00:00Z"})))
+          (.then (fn [result]
+                   (is (= :mail-relay.inbound/unknown-address (:rejected result)))
+                   (worker/save-raw! @env* {:to "x@evil.example" :from "offers@example.com"
+                                            :raw (message-to "x@evil.example")
+                                            :received-at "2026-08-28T00:00:00Z"})))
+          (.then (fn [result]
+                   (is (= :mail-relay.inbound/unlisted-domain (:rejected result)))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " (.-message e))) (done))))))))

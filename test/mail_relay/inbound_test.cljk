@@ -156,3 +156,33 @@
     (is (kotoba.lang.text/includes? line "custody=self"))
     (doseq [leak ["subject" "件名" "body"]]
       (is (not (kotoba.lang.text/includes? line leak))))))
+
+;; ---------------------------------------------------------------------------
+;; AWAI-4651: 受信ドメインの閉じた集合
+;; ---------------------------------------------------------------------------
+
+(deftest recipient-domain-closed-set
+  (testing "既定の集合は mail.itonami.cloud と email.awai.network だけ"
+    (is (= #{"mail.itonami.cloud" "email.awai.network"}
+           inbound/default-recipient-domains)))
+  (testing "apex awai.network は含めない (Google Workspace のまま)"
+    (is (not (contains? inbound/default-recipient-domains "awai.network")))))
+
+(deftest unlisted-domain-is-rejected-before-resolution
+  (let [{:keys [address resolve]} (fixture)
+        local (first (kotoba.lang.text/split address #"@"))]
+    (testing "未登録ドメインは解決より前に弾く"
+      (is (= :mail-relay.inbound/unlisted-domain
+             (:mail-relay/reject
+              (inbound/admit {:to (str local "@evil.example") :size 1
+                              :resolve resolve})))))
+    (testing "登録アドレスでも未登録ドメイン宛は弾く (open relay にしない)"
+      (is (= :mail-relay.inbound/unlisted-domain
+             (:mail-relay/reject
+              (inbound/admit {:to (str "nobody@awai.network") :size 1
+                              :resolve (constantly {:inbox "inbox_a" :kind :base})})))))
+    (testing "email.awai.network の未発行アドレスは unknown-address"
+      (is (= :mail-relay.inbound/unknown-address
+             (:mail-relay/reject
+              (inbound/admit {:to (str "ghost@email.awai.network") :size 1
+                              :resolve resolve})))))))
