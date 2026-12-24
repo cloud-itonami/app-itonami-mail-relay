@@ -15,6 +15,12 @@ owner completes the Enterprise Subdomain Setup delegation. Until that
 delegation exists, the worker accepts no live mail path; its only
 public surface is `GET /health`.
 
+`GET https://relay.itonami.cloud/health` answers 200 only when the
+address directory (`RELAY_DIR`) and the mail store (`MAIL_BUCKET`)
+both answer within 5 seconds, else 503 with the failing one in
+`checks`. It does not test sending mail or the `/v1` routes of the
+relay worker. The bot `tobari` reads it once a day.
+
 ## Checks
 
 ```text

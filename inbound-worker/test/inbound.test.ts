@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import worker, { handleEmail, type Env, type InboundMessage } from "../src/index.js";
+import worker, { health, handleEmail, type Env, type InboundMessage } from "../src/index.js";
 import { parseEdn, toEdn, kw } from "../src/edn.js";
 import { openRaw, sha256Hex, b64url, type EnvelopeDescriptor } from "../src/seal.js";
 import { objectKeys, cidForDigest } from "../src/store.js";
@@ -31,6 +31,7 @@ class FakeKV {
 
 class FakeR2 {
   map = new Map<string, Uint8Array | string>();
+  async head(k: string): Promise<object | null> { return this.map.has(k) ? {} : null; }
   writes = 0;
   async put(k: string, v: Uint8Array | string, opts?: { onlyIf?: { etagDoesNotMatch?: string } }): Promise<null> {
     this.writes++;
@@ -205,7 +206,7 @@ test("EDN shapes parse and writer round-trips", () => {
 });
 
 test("health 200 others 404 no CORS", async () => {
-  const ok = await worker.fetch(new Request("https://x/health"));
+  const ok = await worker.fetch(new Request("https://x/health"), makeEnv().env);
   assert.equal(ok.status, 200);
   const body = await ok.json() as Record<string, unknown>;
   assert.equal(body["ok"], true);
@@ -214,10 +215,26 @@ test("health 200 others 404 no CORS", async () => {
   assert.equal(body["zeroAccess"], true);
   assert.equal(ok.headers.get("access-control-allow-origin"), null);
   for (const p of ["/", "/inbox", "/health/extra"]) {
-    const r = await worker.fetch(new Request("https://x" + p));
+    const r = await worker.fetch(new Request("https://x" + p), makeEnv().env);
     assert.equal(r.status, 404, p);
     assert.equal(r.headers.get("access-control-allow-origin"), null, p);
   }
-  const post = await worker.fetch(new Request("https://x/health", { method: "POST" }));
+  const post = await worker.fetch(new Request("https://x/health", { method: "POST" }), makeEnv().env);
   assert.equal(post.status, 404);
+});
+
+test("health answers 503 and names the store that fails, hangs or is not bound", async () => {
+  const read = async (env: Env): Promise<unknown[]> => {
+    const r = await health(env, 50);
+    const text = await r.text();
+    assert.ok(!text.includes("secret-detail"), "no error text leaves the worker");
+    const body = JSON.parse(text) as { ok: boolean; checks: { directory: boolean; mailStore: boolean } };
+    return [r.status, body.ok, body.checks.directory, body.checks.mailStore];
+  };
+  assert.deepEqual(await read(makeEnv().env), [200, true, true, true]);
+  const kv = new FakeKV(); kv.get = async () => { throw new Error("secret-detail"); };
+  assert.deepEqual(await read(makeEnv(kv).env), [503, false, false, true]);
+  const r2 = new FakeR2(); r2.head = () => new Promise(() => {});
+  assert.deepEqual(await read(makeEnv(undefined, r2).env), [503, false, true, false]);
+  assert.deepEqual(await read({} as Env), [503, false, false, false]);
 });

@@ -333,15 +333,37 @@ function messagePartsSafe(binaryString: string): Record<string, unknown> {
   catch { return { ":from": null, ":to": [], ":cc": [], ":subject": null, ":message-id": null, ":date": null, ":text": null, ":html": null, ":headers": {}, ":spf": null, ":dkim": null, ":dmarc": null, ":attachments": [] }; }
 }
 
+const HEALTH_TIMEOUT_MS = 5000;
+
+/**
+ * 200 only when the address directory and the mail store of the relay both answer; 503 names the one that does not.
+ * One read each of a key that does not exist. No address, mail or error text leaves the worker.
+ */
+export async function health(env: Env, timeoutMs = HEALTH_TIMEOUT_MS): Promise<Response> {
+  const answers = async (read: () => Promise<unknown>): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
+      return await Promise.race([read().then(() => true), late]);
+    } catch { return false; } finally { clearTimeout(timer); }
+  };
+  const [directory, mailStore] = await Promise.all([
+    answers(async () => env.RELAY_DIR.get("health:probe")),
+    answers(async () => env.MAIL_BUCKET.head("health/probe")),
+  ]);
+  const ok = directory && mailStore;
+  return new Response(JSON.stringify({ ok, service: "awai-email-inbound", checks: { directory, mailStore }, allowedDomains: ["email.awai.network"], zeroAccess: true }), {
+    status: ok ? 200 : 503, headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
 export default {
   async email(message: InboundMessage, env: Env): Promise<void> { await handleEmail(message, env); },
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const dairi = handleDairiMailRequest(request);
     if (dairi) return dairi;
     const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/health") {
-      return new Response(JSON.stringify({ ok: true, service: "awai-email-inbound", allowedDomains: ["email.awai.network"], zeroAccess: true }), { status: 200, headers: { "content-type": "application/json" } });
-    }
+    if (request.method === "GET" && url.pathname === "/health") return health(env);
     return new Response(JSON.stringify({ ok: false, error: "not-found" }), { status: 404, headers: { "content-type": "application/json" } });
   },
 };
