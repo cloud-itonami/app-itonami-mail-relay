@@ -18,8 +18,8 @@
   (instance :gov/DocumentationArtifact :md/doc-2
     (:md/path "README.md")
     (:md/role :readme)
-    (:md/bytes 19229)
-    (:md/sha256 "5df58bbae6fbaf998790899c7a30fe60ee2ec273be5f5f85340378fdf7effb89"))
+    (:md/bytes 21444)
+    (:md/sha256 "d9ef32a4dcb5fde2886777aa2d9048b59acb4d8aab492e590b5983f3b0a69972"))
 
   (instance :gov/DocumentationArtifact :md/doc-3
     (:md/path "docs/itonami-mail-mvp.md")

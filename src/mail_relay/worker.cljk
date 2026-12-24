@@ -86,6 +86,11 @@
   (json status (merge {:ok false :error (error-name reason)} attrs)))
 
 ;; ------------------------------------------------------------ バイト
+;;
+;; 写し: `concat-chunks` / `read-stream` / `bytes->binary-string` は
+;; network-awai/kotobase-control-plane の mail-worker
+;; （src/kotobase_mail/worker.cljk）から写した。片方を直したら両方を見る。
+;; 写しの一覧は README の「共有ライブラリ」（AWAI-245）。
 
 (defn- concat-chunks [chunks]
   (let [total (reduce + (map #(.-length ^js %) chunks))
