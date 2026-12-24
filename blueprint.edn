@@ -1,0 +1,12 @@
+{:itonami.blueprint/id "app-mail-relay"
+ :itonami.blueprint/name "app-mail-relay — agent mail relay and inbox service"
+ ;; ISIC Rev.5 6310: the code exists in the structure table in
+ ;; cloud-itonami/app-itonami-org-un-isic (data/rev5/classes.json). Chosen from README.md:
+ ;; it hosts and relays mailboxes and is not a carrier.
+ :itonami.blueprint/isic-rev5 "6310"
+ :itonami.blueprint/domain :communications/mail-relay
+ :itonami.blueprint/maturity :implemented
+ ;; Measured 2026-12-25: GET /v1/routes answers 200 with schema mail-relay.api.v1; / answers 404 by design.
+ :itonami.blueprint/endpoint "https://relay.itonami.cloud"
+ :itonami.blueprint/endpoint-kind :custom-domain
+ :itonami.blueprint/health-path "/v1/routes"}
