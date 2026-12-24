@@ -23,6 +23,10 @@
   聞かせる。"
   (:require [kotoba.lang.text :as str]))
 
+;; 写し: 鍵名と `clear-fields` の形は network-awai/kotobase-control-plane の
+;; mail-worker（src/kotobase_mail/route.cljk）から写した。TypeScript 版は
+;; inbound-worker/src/store.ts。写しの一覧は README の「共有ライブラリ」（AWAI-245）。
+
 (def schema "mail-relay.store.v1")
 
 (def max-message-bytes

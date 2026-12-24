@@ -5,10 +5,10 @@
   `mail-relay.send`（純 `.cljc`）にあり、この ns がやるのは署名の検証と
   HTTP を撃つことだけ。
 
-  ## 受信側は net-kotobase の mail-worker からの移植
+  ## 受信側は kotobase の mail-worker からの移植
 
   `verify-webhook` と R2 lease による冪等化は
-  `net-kotobase/control-plane/mail-worker` の `kotobase-mail.resend` を
+  `network-awai/kotobase-control-plane` の `mail-worker` にある `kotobase-mail.resend` を
   写したもの。**写しであることを書いておくのは、次に直す人が 2 箇所ある
   ことを知るため。** 正しくは共有ライブラリ（`org-svix` 相当）に括り出す
   べきで、2 つ目の写しが生まれる前にそうする。

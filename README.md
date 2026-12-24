@@ -270,21 +270,36 @@ pnpm run build              # amu compile --target wasm32-browser worker -> out/
 pnpm exec wrangler deploy
 ```
 
-デプロイの前に要るもの（**まだ入っていない**）:
+いまの状態（2026-12-25 に確認）:
 
-1. `wrangler.jsonc` の `REPLACE_WITH_KV_NAMESPACE_ID` を実際の KV に
-2. R2 bucket `itonami-mail-relay`
-3. `wrangler secret put RESEND_API_KEY` / `RESEND_WEBHOOK_SECRET`
-4. Cloudflare Email Routing の catch_all をこの Worker に向ける（zone 側の API。
-   wrangler は管理しない）
-5. Resend で `relay.itonami.cloud` を検証し、DKIM の CNAME を入れる
-6. `relay.itonami.cloud` の DNS —— 2026-08-28 時点で A も CNAME も無い
+| もの | 状態 |
+|---|---|
+| `relay.itonami.cloud` | 動いている。DNS があり、`GET /v1/routes` が route 表を返す |
+| KV `RELAY_DIR` | `wrangler.jsonc` に実際の ID が入っている。置き換えるものはない |
+| R2 `itonami-mail-relay` | `inbound-worker/` も同じ bucket と KV を使う |
+| Resend の受信 | `mail.itonami.cloud` の MX は Resend の受け口（Amazon SES）を指す。署名のない `POST /webhooks/resend` は 401 で断る |
+| Resend の送信・Email Routing の catch_all・secret の中身 | 外からは確かめられない。変えるときは管理画面か API で見る |
+
+## Cloudflare・R2・KV・Resend を残している理由
+
+保管の正本は Yataverse の bytes と kotobase の graph にする、という目標は変わらない（AWAI-242）。
+次のものは、代わりが動くまで残す。外すときはこの表の「外せる条件」を満たしてから、
+箱の中身を移し、読み戻して CID が一致することを確かめる。
+
+| 残しているもの | 理由 | 外せる条件 |
+|---|---|---|
+| Resend | 外のメールサーバーと SMTP でやり取りする所。自前で持つと到達性（SPF・DKIM・評判）の運用が要る。送るかどうかは `mail-relay.send` が決め、Resend は運ぶだけ | 自前の SMTP か P2P が同じ相手に届くと測れたとき |
+| Cloudflare Worker と route | この service は一般公開の受け口で、Kotoba native の Worker build がまだ無い（`AGENTS.md` の Native gate status） | native の build が同じテストを通ったとき |
+| R2 `itonami-mail-relay` | 封をした暗号文と平文の index。消すと受け取ったメールが失われる | 保管先（Yataverse か所有の Backblaze B2）へ写し、全件の CID を読み戻したとき |
+| KV `RELAY_DIR` | アドレスから公開鍵を引く表と、箱の登録 | 糸の entry から作り直せるようになったとき（ADR-2610101117） |
+
+R2 を使い続けることは、共通の規則「保存は所有の Backblaze B2 だけ、R2 は使わない」と合わない。
+新しい用途で R2 を増やさず、この bucket は移すまでの残りとして扱う。
 
 ## まだ無いもの
 
 正直に書く。
 
-- **デプロイ**。`relay.itonami.cloud` は未解決のまま。上の 6 つが要る。
 - **到達性**（SPF / DKIM / DMARC・レピュテーション）。外部に売るならここが
   開発の本体。
 - **布の残り**。authority の数は 3 で固定、網のメンバーは `RELAY_PEERS` の
@@ -306,8 +321,15 @@ pnpm exec wrangler deploy
 - **添付の大きい 1 通**。`GET .../messages/{msg}` は封じた chunk を base64 で
   応答に載せる。数 KB のメールなら問題ないが、25 MiB の添付には向かない ——
   chunk を個別に引く route が要る。
-- **共有ライブラリ**。Resend の Svix 検証と R2 lease は
-  `net-kotobase/control-plane/mail-worker` からの**写し**。次に直す人が 2 箇所
-  あることを知るために書いておく。2 つ目の写しが生まれる前に括り出す。
+- **共有ライブラリ**（AWAI-245）。次は `network-awai/kotobase-control-plane` の `mail-worker` からの
+  **写し**。片方を直したら、もう片方も見る。
+
+  | ここ | 元 | 写したもの |
+  |---|---|---|
+  | `src/mail_relay/resend.cljk` | `kotobase_mail/resend.cljk` | Svix 署名の検証、R2 lease による冪等化 |
+  | `src/mail_relay/seal.cljk` | `kotobase_mail/pipeline.cljk` | 封の手順と descriptor の書き出し |
+  | `src/mail_relay/worker.cljk` | `kotobase_mail/worker.cljk` | `read-stream`、`bytes->binary-string` などバイトの補助 |
+  | `src/mail_relay/store.cljk` | `kotobase_mail/route.cljk` | 鍵名と `clear-fields` の形 |
+  | `inbound-worker/src/seal.ts`、`store.ts` | この repository の `mail-relay.seal`、`mail-relay.store` | 同じ形式の TypeScript 版 |
 
 設計判断は superproject の ADR-2608211300。
