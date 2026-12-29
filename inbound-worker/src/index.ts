@@ -29,6 +29,11 @@ import { SCHEMA, indexEdn, objectKeys, shortDigest, cidForDigest, CID_COVERS, se
 import { toEdn } from "./edn.js";
 import { handleDairiMailRequest } from "./dairi-channels.js";
 import { handleCorsPreflight, withCors } from "./cors.js";
+import {
+  handleInboxSend,
+  handleOutboundStatus,
+  type SendEmailBinding,
+} from "./outbound.js";
 
 export interface UpstreamFetcher {
   fetch(request: Request): Promise<Response>;
@@ -41,6 +46,16 @@ export interface Env {
   ALLOWED_INBOUND_DOMAINS?: string;
   CANONICAL_MAIL_DOMAIN?: string;
   MAX_MESSAGE_BYTES?: string;
+  RESEND_API_KEY?: string;
+  RESEND_API_BASE?: string;
+  SEND_EMAIL?: SendEmailBinding;
+  SES_ACCESS_KEY_ID?: string;
+  SES_SECRET_ACCESS_KEY?: string;
+  SES_REGION?: string;
+  SES_ENDPOINT?: string;
+  RELAY_SIGNING_KEY?: string;
+  OUTBOUND_RATE_LIMIT_PER_HOUR?: string;
+  OUTBOUND_FETCH?: typeof fetch;
 }
 
 export interface InboundMessage {
@@ -55,17 +70,17 @@ const DEFAULT_ALLOWED = "email.awai.network";
 const DEFAULT_CANONICAL = "mail.itonami.cloud";
 const DEFAULT_MAX = "26214400";
 
-function allowedDomains(env: Env): Set<string> {
+export function allowedDomains(env: Env): Set<string> {
   const raw = env.ALLOWED_INBOUND_DOMAINS && env.ALLOWED_INBOUND_DOMAINS.trim() !== "" ? env.ALLOWED_INBOUND_DOMAINS : DEFAULT_ALLOWED;
   return new Set(raw.split(",").map((s) => s.trim().toLowerCase()).filter((s) => s.length > 0));
 }
 
-function canonicalDomain(env: Env): string {
+export function canonicalDomain(env: Env): string {
   const v = env.CANONICAL_MAIL_DOMAIN && env.CANONICAL_MAIL_DOMAIN.trim() !== "" ? env.CANONICAL_MAIL_DOMAIN : DEFAULT_CANONICAL;
   return v.trim().toLowerCase();
 }
 
-function maxBytes(env: Env): number {
+export function maxBytes(env: Env): number {
   const raw = env.MAX_MESSAGE_BYTES && env.MAX_MESSAGE_BYTES.trim() !== "" ? env.MAX_MESSAGE_BYTES : DEFAULT_MAX;
   const n = Number(raw);
   if (!Number.isSafeInteger(n) || n <= 0) return 26214400;
@@ -103,9 +118,9 @@ export function parseRecipient(rawTo: unknown): { local: string; domain: string;
   return { local, domain, normalized };
 }
 
-interface AddressRecord { inbox: string | null; kind: string | null; }
+export interface AddressRecord { inbox: string | null; kind: string | null; }
 
-function parseAddressRecord(text: string | null): AddressRecord | null {
+export function parseAddressRecord(text: string | null): AddressRecord | null {
   if (text === null) return null;
   let parsed: unknown;
   try { parsed = parseEdn(text); } catch { return null; }
@@ -116,9 +131,9 @@ function parseAddressRecord(text: string | null): AddressRecord | null {
   return { inbox: typeof inboxV === "string" && inboxV.length > 0 ? inboxV : null, kind: kwOf(kindV) };
 }
 
-interface RecipientInfo { id: string | null; pub: string | null; custody: string | null; }
+export interface RecipientInfo { id: string | null; pub: string | null; custody: string | null; }
 
-interface InboxRecord {
+export interface InboxRecord {
   origin: string | null;
   address: string | null;
   directory: EdnMap | null;
@@ -126,7 +141,7 @@ interface InboxRecord {
   webhooks: unknown[];
 }
 
-function parseInboxRecord(text: string): InboxRecord | null {
+export function parseInboxRecord(text: string): InboxRecord | null {
   let parsed: unknown;
   try { parsed = parseEdn(text); } catch { return null; }
   const m = asMap(parsed);
@@ -152,7 +167,7 @@ function parseInboxRecord(text: string): InboxRecord | null {
 }
 
 /** Persona state for an address, mirroring persona.core/persona-at. */
-function personaState(directory: EdnMap | null, canonicalAddress: string): string | null {
+export function personaState(directory: EdnMap | null, canonicalAddress: string): string | null {
   if (!directory) return null;
   const byAddress = asMap(directory[":persona.directory/by-address"]);
   const burned = boundaryText(directory);
@@ -365,6 +380,7 @@ export async function health(env: Env, timeoutMs = HEALTH_TIMEOUT_MS): Promise<R
 
 const MESSAGE_LIST_RE = /^\/v1\/inboxes\/[^/]+\/messages$/;
 const MESSAGE_ITEM_RE = /^\/v1\/inboxes\/[^/]+\/messages\/[^/]+$/;
+const INBOX_SEND_RE = /^\/v1\/inboxes\/([^/]+)\/send$/;
 
 function hasBearerToken(request: Request): boolean {
   const raw = request.headers.get("Authorization");
@@ -391,6 +407,25 @@ export default {
     if (dairi) return withCors(request, dairi);
     if (request.method === "GET" && url.pathname === "/health") {
       return withCors(request, await health(env));
+    }
+    if (url.pathname === "/v1/outbound/status") {
+      return withCors(request, handleOutboundStatus(request, env));
+    }
+    const sendMatch = INBOX_SEND_RE.exec(url.pathname);
+    if (sendMatch) {
+      let decodedInbox: string;
+      try {
+        decodedInbox = decodeURIComponent(sendMatch[1]);
+      } catch {
+        return withCors(
+          request,
+          new Response(JSON.stringify({ ok: false, error: "invalid-inbox-id" }), {
+            status: 400,
+            headers: { "content-type": "application/json", "cache-control": "no-store" },
+          }),
+        );
+      }
+      return withCors(request, await handleInboxSend(request, env, decodedInbox));
     }
     if (url.pathname.startsWith("/v1/")) {
       if (requiresBearerMessageAuth(request.method, url.pathname) && !hasBearerToken(request)) {
