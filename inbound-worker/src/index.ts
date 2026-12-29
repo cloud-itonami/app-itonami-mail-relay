@@ -28,10 +28,16 @@ import { bytesToBinaryString, parseMime, messageParts } from "./mime.js";
 import { SCHEMA, indexEdn, objectKeys, shortDigest, cidForDigest, CID_COVERS, sealedPayload, kwOf } from "./store.js";
 import { toEdn } from "./edn.js";
 import { handleDairiMailRequest } from "./dairi-channels.js";
+import { handleCorsPreflight, withCors } from "./cors.js";
+
+export interface UpstreamFetcher {
+  fetch(request: Request): Promise<Response>;
+}
 
 export interface Env {
   RELAY_DIR: KVNamespace;
   MAIL_BUCKET: R2Bucket;
+  RELAY_UPSTREAM?: UpstreamFetcher;
   ALLOWED_INBOUND_DOMAINS?: string;
   CANONICAL_MAIL_DOMAIN?: string;
   MAX_MESSAGE_BYTES?: string;
@@ -357,13 +363,73 @@ export async function health(env: Env, timeoutMs = HEALTH_TIMEOUT_MS): Promise<R
   });
 }
 
+const MESSAGE_LIST_RE = /^\/v1\/inboxes\/[^/]+\/messages$/;
+const MESSAGE_ITEM_RE = /^\/v1\/inboxes\/[^/]+\/messages\/[^/]+$/;
+
+function hasBearerToken(request: Request): boolean {
+  const raw = request.headers.get("Authorization");
+  if (raw === null) return false;
+  const trimmed = raw.trim();
+  if (!trimmed.toLowerCase().startsWith("bearer ")) return false;
+  return trimmed.slice(7).trim().length > 0;
+}
+
+function requiresBearerMessageAuth(method: string, pathname: string): boolean {
+  if ((method === "GET" || method === "POST") && MESSAGE_LIST_RE.test(pathname)) return true;
+  if (method === "GET" && MESSAGE_ITEM_RE.test(pathname)) return true;
+  return false;
+}
+
 export default {
   async email(message: InboundMessage, env: Env): Promise<void> { await handleEmail(message, env); },
   async fetch(request: Request, env: Env): Promise<Response> {
-    const dairi = handleDairiMailRequest(request);
-    if (dairi) return dairi;
     const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/health") return health(env);
-    return new Response(JSON.stringify({ ok: false, error: "not-found" }), { status: 404, headers: { "content-type": "application/json" } });
+    if (request.method === "OPTIONS" && (url.pathname === "/health" || url.pathname.startsWith("/v1/"))) {
+      return handleCorsPreflight(request);
+    }
+    const dairi = handleDairiMailRequest(request);
+    if (dairi) return withCors(request, dairi);
+    if (request.method === "GET" && url.pathname === "/health") {
+      return withCors(request, await health(env));
+    }
+    if (url.pathname.startsWith("/v1/")) {
+      if (requiresBearerMessageAuth(request.method, url.pathname) && !hasBearerToken(request)) {
+        return withCors(
+          request,
+          new Response(JSON.stringify({ ok: false, error: "mail-relay.authz/missing-key", basis: null }), {
+            status: 401,
+            headers: { "content-type": "application/json", "cache-control": "no-store" },
+          }),
+        );
+      }
+      if (!env.RELAY_UPSTREAM) {
+        return withCors(
+          request,
+          new Response(JSON.stringify({ ok: false, error: "relay-upstream-unavailable" }), {
+            status: 503,
+            headers: { "content-type": "application/json", "cache-control": "no-store" },
+          }),
+        );
+      }
+      try {
+        const upstream = await env.RELAY_UPSTREAM.fetch(request);
+        return withCors(request, upstream);
+      } catch {
+        return withCors(
+          request,
+          new Response(JSON.stringify({ ok: false, error: "relay-upstream-error" }), {
+            status: 502,
+            headers: { "content-type": "application/json", "cache-control": "no-store" },
+          }),
+        );
+      }
+    }
+    return withCors(
+      request,
+      new Response(JSON.stringify({ ok: false, error: "not-found" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      }),
+    );
   },
 };

@@ -21,6 +21,19 @@ both answer within 5 seconds, else 503 with the failing one in
 `checks`. It does not test sending mail or the `/v1` routes of the
 relay worker. The bot `tobari` reads it once a day.
 
+## Allowlisted CORS and `/v1/*` Proxy (`AWAI-4778`)
+
+This worker handles `OPTIONS` preflight and attaches strict allowlisted CORS
+headers (`https://awai.network`, `https://mail.awai.network`, and
+`https://drive.awai.network`, with `Vary: Origin`, never `*`, never echoing
+arbitrary origins, never setting `Access-Control-Allow-Credentials`) for
+`/health` and `/v1/*`. It enforces fail-closed Bearer auth presence on
+`GET/POST /v1/inboxes/{inbox}/messages` and `GET /v1/inboxes/{inbox}/messages/{msg}`
+before forwarding `/v1/*` traffic verbatim via the `RELAY_UPSTREAM` Service
+Binding to `app-mail-relay`. Existing `app-mail-relay` secrets, `/webhooks/resend`,
+`RELAY_DIR` KV values, R2 `MAIL_BUCKET`, and `email.awai.network` Email Routing
+remain untouched.
+
 ## Checks
 
 ```text
