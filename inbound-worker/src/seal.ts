@@ -149,6 +149,12 @@ export function splitChunks(data: Uint8Array, size: number): Uint8Array[] {
   return out;
 }
 
+function isAllZero(bytes: Uint8Array): boolean {
+  let acc = 0;
+  for (let i = 0; i < bytes.length; i++) acc |= bytes[i];
+  return acc === 0;
+}
+
 export async function sha256Hex(data: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", data as BufferSource);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -178,6 +184,7 @@ export async function sealRaw(objectId: string, raw: Uint8Array, plaintextDigest
   const ephPub = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
   const sharedBuf = await crypto.subtle.deriveBits({ name: "X25519", public: await crypto.subtle.importKey("raw", recipientPub as BufferSource, { name: "X25519" }, false, []), }, eph.privateKey, 256);
   const shared = new Uint8Array(sharedBuf);
+  if (shared.length !== 32 || isAllZero(shared)) throw new Error("invalid x25519 shared secret");
   const infoBase = utf8("kotoba/envelope/v1 wrap");
   const info = new Uint8Array(infoBase.length + 64);
   info.set(infoBase, 0);
@@ -208,27 +215,40 @@ export async function sealRaw(objectId: string, raw: Uint8Array, plaintextDigest
 }
 
 export async function openRaw(envelope: EnvelopeDescriptor, recipientId: string, recipientPriv: Uint8Array, sealedChunks: Uint8Array[]): Promise<Uint8Array> {
+  if (envelope["envelope/version"] !== ENVELOPE_VERSION) throw new Error("unsupported envelope version");
+  if (envelope["envelope/alg"] !== "aes-256-gcm") throw new Error("unsupported envelope alg");
+  if (envelope["envelope/kdf"] !== "hkdf-sha256") throw new Error("unsupported envelope kdf");
+  if (envelope["envelope/kem"] !== "x25519") throw new Error("unsupported envelope kem");
+  const epoch = envelope["envelope/nonce-epoch"];
+  if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0 || epoch > 0xffffffff) {
+    throw new Error("invalid nonce epoch");
+  }
   const entry = envelope["envelope/recipients"].find((r) => r["recipient/id"] === recipientId);
   if (!entry) throw new Error("recipient entry missing");
   const ephPub = unb64url(entry["recipient/ephemeral-pub"]);
   const recipPub = unb64url(entry["recipient/pub"]);
+  const iv = unb64url(entry["recipient/iv"]);
+  if (ephPub.length !== 32) throw new Error("ephemeral pub length");
+  if (recipPub.length !== 32) throw new Error("recipient pub length");
+  if (iv.length !== 12) throw new Error("wrap iv length");
   const privKey = recipientPriv.length === 48
     ? await crypto.subtle.importKey("pkcs8", recipientPriv as BufferSource, { name: "X25519" }, false, ["deriveBits"])
     : await crypto.subtle.importKey("raw", recipientPriv as BufferSource, { name: "X25519" }, false, ["deriveBits"]);
   const sharedBuf = await crypto.subtle.deriveBits({ name: "X25519", public: await crypto.subtle.importKey("raw", ephPub as BufferSource, { name: "X25519" }, false, []) }, privKey, 256);
   const shared = new Uint8Array(sharedBuf);
+  if (shared.length !== 32 || isAllZero(shared)) throw new Error("invalid x25519 shared secret");
   const infoBase = utf8("kotoba/envelope/v1 wrap");
   const info = new Uint8Array(infoBase.length + 64);
   info.set(infoBase, 0);
   info.set(ephPub, infoBase.length);
   info.set(recipPub, infoBase.length + 32);
   const wrapKey = await hkdfSha256(null, shared, info, 32);
-  const contentKey = await gcmDecrypt(wrapKey, unb64url(entry["recipient/iv"]), unb64url(entry["recipient/wrapped"]), utf8(wrapAad(envelope["envelope/id"], recipientId)));
-  const total = envelope["envelope/chunks"] ;
+  const contentKey = await gcmDecrypt(wrapKey, iv, unb64url(entry["recipient/wrapped"]), utf8(wrapAad(envelope["envelope/id"], recipientId)));
+  const total = envelope["envelope/chunks"];
   if (sealedChunks.length !== total) throw new Error("chunk count mismatch");
   const parts: Uint8Array[] = [];
   for (let i = 0; i < sealedChunks.length; i++) {
-    parts.push(await gcmDecrypt(contentKey, chunkNonce(0, i), sealedChunks[i], utf8(chunkAad(envelope["envelope/id"], 0, i, total))));
+    parts.push(await gcmDecrypt(contentKey, chunkNonce(epoch, i), sealedChunks[i], utf8(chunkAad(envelope["envelope/id"], epoch, i, total))));
   }
   const joined = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let off = 0;

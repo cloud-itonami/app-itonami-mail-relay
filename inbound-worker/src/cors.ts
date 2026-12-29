@@ -59,6 +59,7 @@ export function handleCorsPreflight(request: Request): Response {
         headers: {
           "content-type": "application/json",
           "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
           vary: "Origin",
         },
       },
@@ -71,6 +72,7 @@ export function handleCorsPreflight(request: Request): Response {
       "access-control-allow-methods": CORS_ALLOW_METHODS,
       "access-control-allow-headers": CORS_ALLOW_HEADERS,
       "access-control-max-age": CORS_MAX_AGE_SECONDS,
+      "x-content-type-options": "nosniff",
       vary: "Origin",
     },
   });
@@ -82,6 +84,10 @@ export function withCors(request: Request, response: Response): Response {
     headers.delete(name);
   }
   ensureVaryOrigin(headers);
+  headers.set("x-content-type-options", "nosniff");
+  if (!headers.has("cache-control")) {
+    headers.set("cache-control", "no-store");
+  }
   const allowedOrigin = resolveAllowedOrigin(request);
   if (allowedOrigin !== null) {
     headers.set("access-control-allow-origin", allowedOrigin);

@@ -112,6 +112,8 @@ const BASE64_ANY_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
 const RAW_ENVELOPE_ID_RE = /:([0-9a-f]{16})(?::raw)?$/;
 const PARSED_ENVELOPE_ID_RE = /:([0-9a-f]{16})(?::parsed)?$/;
 const DEFAULT_RATE_LIMIT_PER_HOUR = 60;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const MAX_SUBJECT_LENGTH = 998;
 const MAX_RECIPIENTS = 10;
 const MAX_ENVELOPE_RECIPIENTS = 16;
 const MAX_CHUNK_COUNT = 64;
@@ -192,6 +194,7 @@ function jsonResponse(
     headers: {
       "content-type": "application/json",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
       ...extraHeaders,
     },
   });
@@ -384,6 +387,7 @@ export function handleOutboundStatus(request: Request, env: OutboundEnv): Respon
       headers: {
         "content-type": "application/json",
         "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
       },
     });
   }
@@ -471,10 +475,6 @@ async function authenticateSenderInbox(
   if (!acct) {
     return { ok: false, response: jsonResponse(403, { ok: false, error: "mail-relay/unknown-account" }) };
   }
-  const acctState = kwOf(acct[":mail-relay.account/state"]);
-  if (acctState !== "active") {
-    return { ok: false, response: jsonResponse(403, { ok: false, error: "mail-relay/account-closed" }) };
-  }
   const storedDigest = acct[":mail-relay.account/key-digest"];
   if (typeof storedDigest !== "string" || !SHA256_PREF_RE.test(storedDigest)) {
     return { ok: false, response: jsonResponse(403, { ok: false, error: "mail-relay/key-mismatch" }) };
@@ -482,6 +482,10 @@ async function authenticateSenderInbox(
   const presentedDigest = "sha256:" + (await sha256Hex(utf8(token)));
   if (!constantTimeEqualUtf8(presentedDigest, storedDigest)) {
     return { ok: false, response: jsonResponse(403, { ok: false, error: "mail-relay/key-mismatch" }) };
+  }
+  const acctState = kwOf(acct[":mail-relay.account/state"]);
+  if (acctState !== "active") {
+    return { ok: false, response: jsonResponse(403, { ok: false, error: "mail-relay/account-closed" }) };
   }
   return { ok: true, inbox };
 }
@@ -520,7 +524,10 @@ function resolveSenderFrom(
   }
 
   const internal = internalDomainsSet(env);
-  if (baseLocal && requested.local === baseLocal && internal.has(requested.domain)) {
+  if (!internal.has(requested.domain)) {
+    return { ok: false, response: jsonResponse(403, { ok: false, error: "mail-relay.send/sender-address-not-owned" }) };
+  }
+  if (baseLocal && requested.local === baseLocal) {
     return { ok: true, from: requested.normalized };
   }
 
@@ -1067,6 +1074,28 @@ async function handleInternalSend(
       error: "mail-relay.send/plaintext-not-allowed",
       forbiddenFields,
     });
+  }
+
+  if (body["cc"] !== undefined) {
+    if (!Array.isArray(body["cc"])) {
+      return jsonResponse(400, { ok: false, error: "mail-relay.send/invalid-recipient" });
+    }
+    if (body["cc"].length > 0) {
+      const internal = internalDomainsSet(env);
+      for (const item of body["cc"]) {
+        const parsed = parseRecipient(item);
+        if (!parsed) {
+          return jsonResponse(400, { ok: false, error: "mail-relay.send/invalid-recipient" });
+        }
+        if (!internal.has(parsed.domain)) {
+          return jsonResponse(400, {
+            ok: false,
+            error: "mail-relay.send/mixed-internal-external-recipients",
+          });
+        }
+      }
+      return jsonResponse(400, { ok: false, error: "mail-relay.send/invalid-recipient" });
+    }
   }
 
   const envelopeRaw = body["envelope"];
@@ -1625,8 +1654,9 @@ async function handleExternalSend(
   const html = typeof body["html"] === "string" ? body["html"] : undefined;
   if (
     subject.trim().length === 0 ||
-    hasCrLf(subject) ||
-    hasCrLf(senderFrom) ||
+    subject.length > MAX_SUBJECT_LENGTH ||
+    CONTROL_CHAR_RE.test(subject) ||
+    CONTROL_CHAR_RE.test(senderFrom) ||
     ((text === undefined || text.trim().length === 0) &&
       (html === undefined || html.trim().length === 0))
   ) {
@@ -1638,12 +1668,26 @@ async function handleExternalSend(
     if (!Array.isArray(body["cc"])) {
       return jsonResponse(400, { ok: false, error: "mail-relay.send/invalid-message" });
     }
+    const internal = internalDomainsSet(env);
+    const seenTargets = new Set<string>(recipients.map((r) => r.normalized));
     for (const item of body["cc"]) {
       const parsed = parseRecipient(item);
       if (!parsed) {
         return jsonResponse(400, { ok: false, error: "mail-relay.send/invalid-message" });
       }
-      ccList.push(parsed.normalized);
+      if (internal.has(parsed.domain)) {
+        return jsonResponse(400, {
+          ok: false,
+          error: "mail-relay.send/mixed-internal-external-recipients",
+        });
+      }
+      if (!seenTargets.has(parsed.normalized)) {
+        seenTargets.add(parsed.normalized);
+        ccList.push(parsed.normalized);
+      }
+      if (recipients.length + ccList.length > MAX_RECIPIENTS) {
+        return jsonResponse(400, { ok: false, error: "mail-relay.send/invalid-message" });
+      }
     }
   }
 

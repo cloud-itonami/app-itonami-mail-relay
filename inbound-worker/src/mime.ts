@@ -30,20 +30,35 @@ export function binaryStringToBytes(s: string): Uint8Array {
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const B64IDX = new Map<string, number>([...B64].map((c, i) => [c, i]));
 
+export const MAX_MIME_DEPTH = 32;
+export const MAX_MIME_PARTS = 256;
+
 export function decodeBase64(s: string): string {
-  const chars = [...s].filter((c) => B64IDX.has(c));
   let out = "";
-  for (let i = 0; i < chars.length; i += 4) {
-    const a = B64IDX.get(chars[i]) ?? 0;
-    const b = i + 1 < chars.length ? (B64IDX.get(chars[i + 1]) ?? 0) : 0;
-    const hasC = i + 2 < chars.length;
-    const hasD = i + 3 < chars.length;
-    const c = hasC ? (B64IDX.get(chars[i + 2]) ?? 0) : 0;
-    const d = hasD ? (B64IDX.get(chars[i + 3]) ?? 0) : 0;
-    const n = a * 262144 + b * 4096 + c * 64 + d;
+  let g0 = 0;
+  let g1 = 0;
+  let g2 = 0;
+  let g3 = 0;
+  let count = 0;
+  for (let i = 0; i < s.length; i++) {
+    const v = B64IDX.get(s[i]);
+    if (v === undefined) continue;
+    if (count === 0) g0 = v;
+    else if (count === 1) g1 = v;
+    else if (count === 2) g2 = v;
+    else g3 = v;
+    count++;
+    if (count === 4) {
+      const n = g0 * 262144 + g1 * 4096 + g2 * 64 + g3;
+      out += String.fromCharCode((n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff);
+      count = 0;
+    }
+  }
+  if (count > 0) {
+    const hasC = count >= 3;
+    const n = g0 * 262144 + (count >= 2 ? g1 : 0) * 4096 + (hasC ? g2 : 0) * 64;
     out += String.fromCharCode((n >> 16) & 0xff);
     if (hasC) out += String.fromCharCode((n >> 8) & 0xff);
-    if (hasD) out += String.fromCharCode(n & 0xff);
   }
   return out;
 }
@@ -344,7 +359,8 @@ function splitMultipart(body: string, boundary: string): string[] {
   return parts;
 }
 
-export function parsePart(raw: string): MimePart {
+export function parsePart(raw: string, depth = 0, state: { count: number } = { count: 0 }): MimePart {
+  state.count++;
   const { headers, body } = splitMessage(raw);
   const ct = contentTypeOf(headers);
   const disp = contentDispositionOf(headers);
@@ -354,8 +370,21 @@ export function parsePart(raw: string): MimePart {
   const text = ct.type.startsWith("text/");
   const part: MimePart = { headers, contentType: ct.type, charset: ct.charset, encoding, disposition: disp ? disp.disposition : null, filename: disp ? disp.filename : null };
   if (multipart) {
-    if (ct.boundary) part.parts = splitMultipart(body, ct.boundary).map((p) => parsePart(p));
-    else part.parts = [{ headers: [], contentType: "text/plain", charset: ct.charset, encoding: null, disposition: null, filename: null, body: decodeCharset(body, ct.charset), malformed: kw("multipart-without-boundary") }];
+    if (!ct.boundary) {
+      part.parts = [{ headers: [], contentType: "text/plain", charset: ct.charset, encoding: null, disposition: null, filename: null, body: decodeCharset(body, ct.charset), malformed: kw("multipart-without-boundary") }];
+    } else if (depth >= MAX_MIME_DEPTH) {
+      part.parts = [{ headers: [], contentType: "text/plain", charset: ct.charset, encoding: null, disposition: null, filename: null, body: "", malformed: kw("mime-depth-exceeded") }];
+    } else {
+      const subParts: MimePart[] = [];
+      for (const p of splitMultipart(body, ct.boundary)) {
+        if (state.count >= MAX_MIME_PARTS) {
+          subParts.push({ headers: [], contentType: "text/plain", charset: ct.charset, encoding: null, disposition: null, filename: null, body: "", malformed: kw("mime-part-limit-exceeded") });
+          break;
+        }
+        subParts.push(parsePart(p, depth + 1, state));
+      }
+      part.parts = subParts;
+    }
   } else {
     const decoded = decodeTransfer(encodingRaw, body);
     if (text) part.body = decodeCharset(decoded, ct.charset);
@@ -366,9 +395,10 @@ export function parsePart(raw: string): MimePart {
 
 export function parseMime(raw: string): MimePart { return parsePart(raw); }
 
-function walkParts(part: MimePart, out: MimePart[]): void {
+function walkParts(part: MimePart, out: MimePart[], depth = 0): void {
+  if (depth > MAX_MIME_DEPTH + 2 || out.length >= MAX_MIME_PARTS + 8) return;
   out.push(part);
-  for (const c of part.parts ?? []) walkParts(c, out);
+  for (const c of part.parts ?? []) walkParts(c, out, depth + 1);
 }
 
 export function isAttachment(p: MimePart): boolean {
