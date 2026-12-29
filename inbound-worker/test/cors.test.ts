@@ -339,3 +339,81 @@ test("missing or failing RELAY_UPSTREAM fails closed with 503/502, CORS, and zer
   assert.ok(!errText.includes("rk_secret_never_echo"));
   assert.ok(!errText.includes("boom"));
 });
+
+test("security headers nosniff and no-store apply across responses while preserving dairi cache-control", async () => {
+  let upstreamCalled = false;
+  const upstream: UpstreamFetcher = {
+    async fetch() {
+      upstreamCalled = true;
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  };
+  const env = makeEnv({ upstream });
+
+  const preOk = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/test/messages", {
+      method: "OPTIONS",
+      headers: { Origin: "https://awai.network" },
+    }),
+    env,
+  );
+  assert.equal(preOk.status, 204);
+  assert.equal(preOk.headers.get("x-content-type-options"), "nosniff");
+
+  const preBad = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/test/messages", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    }),
+    env,
+  );
+  assert.equal(preBad.status, 403);
+  assert.equal(preBad.headers.get("x-content-type-options"), "nosniff");
+
+  const healthRes = await worker.fetch(new Request("https://relay.itonami.cloud/health"), env);
+  assert.equal(healthRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(healthRes.headers.get("cache-control"), "no-store");
+
+  const routesRes = await worker.fetch(new Request("https://relay.itonami.cloud/v1/routes"), env);
+  assert.equal(routesRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(routesRes.headers.get("cache-control"), "no-store");
+
+  const dairiRes = await worker.fetch(new Request("https://relay.itonami.cloud/v1/dairi/channels"), env);
+  assert.equal(dairiRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(dairiRes.headers.get("cache-control"), "public, max-age=60");
+
+  const notFoundRes = await worker.fetch(new Request("https://relay.itonami.cloud/missing"), env);
+  assert.equal(notFoundRes.status, 404);
+  assert.equal(notFoundRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(notFoundRes.headers.get("cache-control"), "no-store");
+
+  upstreamCalled = false;
+  for (const [method, path] of [
+    ["GET", "/v1/inboxes/test/messages/"],
+    ["GET", "/v1/inboxes/test//messages"],
+    ["HEAD", "/v1/inboxes/test/messages/msg1"],
+    ["HEAD", "/v1/inboxes/test/messages"],
+  ] as const) {
+    const res = await worker.fetch(
+      new Request("https://relay.itonami.cloud" + path, { method }),
+      env,
+    );
+    assert.equal(res.status, 401, `${method} ${path}`);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", `${method} ${path}`);
+    assert.equal(res.headers.get("cache-control"), "no-store", `${method} ${path}`);
+  }
+  assert.equal(upstreamCalled, false);
+
+  const authed = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/test/messages", {
+      headers: { Authorization: "Bearer rk_test_token" },
+    }),
+    env,
+  );
+  assert.equal(authed.status, 200);
+  assert.equal(authed.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(authed.headers.get("cache-control"), "no-store");
+});

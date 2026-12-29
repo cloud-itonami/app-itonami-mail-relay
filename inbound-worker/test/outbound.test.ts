@@ -1081,3 +1081,214 @@ test("GET /v1/outbound/status returns exact booleans, zero secrets, no-store, an
     assert.equal(denied.headers.get("access-control-allow-origin"), null);
   }
 });
+
+test("hardening: persona domain spoofing rejected, closed inbox avoids auth oracle, cc/subject bounds enforced, trailing slash send auth fails closed", async () => {
+  const { kv, r2, env, senderKeys, recipientKeys } = await seedTwoMailboxes();
+  // Seed an active persona alias@mail.itonami.cloud on sender inbox_awai_j.
+  kv.map.set(
+    "inbox:inbox_awai_j",
+    toEdn({
+      ":origin": "email.awai.network",
+      ":address": "j@mail.itonami.cloud",
+      ":directory": {
+        ":persona.directory/schema": "persona.core.v1",
+        ":persona.directory/by-root": {
+          [senderKeys.didKey]: {
+            "alias@mail.itonami.cloud": {
+              ":persona/address": "alias@mail.itonami.cloud",
+              ":persona/state": ":active",
+            },
+          },
+        },
+        ":persona.directory/by-address": {
+          "alias@mail.itonami.cloud": senderKeys.didKey,
+        },
+        ":persona.directory/burned": new Set<string>(),
+      },
+      ":recipient": {
+        ":id": senderKeys.didKey,
+        ":pub": senderKeys.pubB64url,
+        ":custody": ":self",
+      },
+      ":webhooks": [],
+    }),
+  );
+
+  for (const spoofFrom of ["alias@awai.network", "alias@evil.example"]) {
+    const built = await buildSealedSendBody({
+      senderAddress: spoofFrom,
+      to: "inbound@email.awai.network",
+      recipientId: recipientKeys.didKey,
+      recipientPubB64url: recipientKeys.pubB64url,
+    });
+    const res = await worker.fetch(
+      new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + SENDER_BEARER_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(built.payload),
+      }),
+      env,
+    );
+    assert.equal(res.status, 403, spoofFrom);
+    assert.equal(((await res.json()) as { error: string }).error, "mail-relay.send/sender-address-not-owned", spoofFrom);
+    assert.equal(r2.writes, 0, spoofFrom);
+  }
+
+  const okPersona = await buildSealedSendBody({
+    senderAddress: "alias@email.awai.network",
+    to: "inbound@email.awai.network",
+    recipientId: recipientKeys.didKey,
+    recipientPubB64url: recipientKeys.pubB64url,
+  });
+  const okPersonaRes = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + SENDER_BEARER_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(okPersona.payload),
+    }),
+    env,
+  );
+  assert.equal(okPersonaRes.status, 202);
+
+  // Mode A rejects non-empty cc (external mixed or internal silent-drop).
+  const modeAMixedCc = await buildSealedSendBody({
+    to: "inbound@email.awai.network",
+    recipientId: recipientKeys.didKey,
+    recipientPubB64url: recipientKeys.pubB64url,
+    text: "mode-a-mixed-cc-test",
+  });
+  const modeAMixedRes = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + SENDER_BEARER_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ ...modeAMixedCc.payload, cc: ["outside@example.com"] }),
+    }),
+    env,
+  );
+  assert.equal(modeAMixedRes.status, 400);
+  assert.equal(((await modeAMixedRes.json()) as { error: string }).error, "mail-relay.send/mixed-internal-external-recipients");
+
+  const modeAInternalCc = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + SENDER_BEARER_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ ...modeAMixedCc.payload, cc: ["inbound@email.awai.network"] }),
+    }),
+    env,
+  );
+  assert.equal(modeAInternalCc.status, 400);
+  assert.equal(((await modeAInternalCc.json()) as { error: string }).error, "mail-relay.send/invalid-recipient");
+
+  // Closed inbox must return key-mismatch for wrong Bearer token (no state oracle), account-closed only for valid token.
+  const closed = await seedTwoMailboxes({ senderState: "closed" });
+  const wrongOnClosed = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + OTHER_BEARER_KEY,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    }),
+    closed.env,
+  );
+  assert.equal(wrongOnClosed.status, 403);
+  assert.equal(((await wrongOnClosed.json()) as { error: string }).error, "mail-relay/key-mismatch");
+
+  const validOnClosed = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + SENDER_BEARER_KEY,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    }),
+    closed.env,
+  );
+  assert.equal(validOnClosed.status, 403);
+  assert.equal(((await validOnClosed.json()) as { error: string }).error, "mail-relay/account-closed");
+
+  // Mode B cc cap, mixed internal domain via cc, and subject control/length bounds.
+  const extEnv: Env = {
+    ...env,
+    RESEND_API_KEY: "re_test_mock_key",
+    OUTBOUND_FETCH: async () => new Response(JSON.stringify({ id: "re_unused" }), { status: 200 }),
+  };
+  for (const [label, payload, expectedErr] of [
+    [
+      "cc > MAX_RECIPIENTS",
+      {
+        to: "alice@example.com",
+        cc: Array.from({ length: 10 }, (_, i) => `c${i}@example.com`),
+        subject: "Too many",
+        text: "hi",
+      },
+      "mail-relay.send/invalid-message",
+    ],
+    [
+      "mixed internal in cc",
+      {
+        to: "alice@example.com",
+        cc: ["j@email.awai.network"],
+        subject: "Mixed",
+        text: "hi",
+      },
+      "mail-relay.send/mixed-internal-external-recipients",
+    ],
+    [
+      "subject CRLF",
+      { to: "alice@example.com", subject: "ok\r\nBcc: evil@example.com", text: "hi" },
+      "mail-relay.send/invalid-message",
+    ],
+    [
+      "subject NUL",
+      { to: "alice@example.com", subject: "ok\x00bad", text: "hi" },
+      "mail-relay.send/invalid-message",
+    ],
+    [
+      "subject > 998",
+      { to: "alice@example.com", subject: "s".repeat(999), text: "hi" },
+      "mail-relay.send/invalid-message",
+    ],
+  ] as const) {
+    const res = await worker.fetch(
+      new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + SENDER_BEARER_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      }),
+      extEnv,
+    );
+    assert.equal(res.status, 400, label);
+    assert.equal(((await res.json()) as { error: string }).error, expectedErr, label);
+  }
+
+  // Trailing slash on /send without auth fails closed 401 with nosniff + no-store.
+  const trailingSlashSend = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }),
+    env,
+  );
+  assert.equal(trailingSlashSend.status, 401);
+  assert.equal(trailingSlashSend.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(trailingSlashSend.headers.get("cache-control"), "no-store");
+});

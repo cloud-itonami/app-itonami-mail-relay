@@ -24,8 +24,11 @@ const NEWLINE = String.fromCharCode(10);
 const RETURN = String.fromCharCode(13);
 const TAB = String.fromCharCode(9);
 
+const MAX_EDN_DEPTH = 64;
+
 class Parser {
   private pos = 0;
+  private depth = 0;
   constructor(private readonly text: string) {}
 
   parse(): unknown {
@@ -63,13 +66,18 @@ class Parser {
 
   private readValue(): unknown {
     this.skipSpace();
-    const ch = this.peek();
-    if (ch === "{") return this.readMap();
-    if (ch === "[") return this.readVector();
-    if (ch === "#" && this.text[this.pos + 1] === "{") return this.readSet();
-    if (ch === DOUBLE_QUOTE) return this.readString();
-    if (ch === ":") return this.readKeyword();
-    return this.readAtom();
+    if (++this.depth > MAX_EDN_DEPTH) throw new Error("EDN nesting depth exceeded");
+    try {
+      const ch = this.peek();
+      if (ch === "{") return this.readMap();
+      if (ch === "[") return this.readVector();
+      if (ch === "#" && this.text[this.pos + 1] === "{") return this.readSet();
+      if (ch === DOUBLE_QUOTE) return this.readString();
+      if (ch === ":") return this.readKeyword();
+      return this.readAtom();
+    } finally {
+      this.depth--;
+    }
   }
 
   private readMap(): Record<string, unknown> {

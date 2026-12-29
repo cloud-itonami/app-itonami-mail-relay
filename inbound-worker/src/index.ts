@@ -102,18 +102,18 @@ export function normalizeAddress(a: unknown): string | null {
  */
 export function parseRecipient(rawTo: unknown): { local: string; domain: string; normalized: string } | null {
   const normalized = normalizeAddress(rawTo);
-  if (!normalized) return null;
+  if (!normalized || normalized.length > 254) return null;
   if (/[\s<>,"'\\]/.test(normalized)) return null;
-  for (let i = 0; i < normalized.length; i++) { const c = normalized.charCodeAt(i); if (c < 0x21 || c === 0x7f) return null; }
+  for (let i = 0; i < normalized.length; i++) { const c = normalized.charCodeAt(i); if (c < 0x21 || c > 0x7e) return null; }
   const at = normalized.lastIndexOf("@");
   if (at < 0) return null;
   const local = normalized.slice(0, at);
   const domain = normalized.slice(at + 1);
-  if (!local || local.includes("@")) return null;
-  if (!domain || !domain.includes(".")) return null;
+  if (!local || local.length > 64 || local.includes("@")) return null;
+  if (!domain || domain.length > 253 || !domain.includes(".")) return null;
   if (local.startsWith(".") || local.endsWith(".")) return null;
   if (domain.startsWith(".") || domain.endsWith(".") || domain.includes("..")) return null;
-  const labels_ok = domain.split(".").every((l) => /^[a-z0-9-]+$/.test(l) && !l.startsWith("-") && !l.endsWith("-"));
+  const labels_ok = domain.split(".").every((l) => l.length >= 1 && l.length <= 63 && /^[a-z0-9-]+$/.test(l) && !l.startsWith("-") && !l.endsWith("-"));
   if (!labels_ok) return null;
   return { local, domain, normalized };
 }
@@ -312,13 +312,11 @@ export async function handleEmail(message: InboundMessage, env: Env): Promise<vo
     const ciphertextDigest = await sha256Hex(concatBytes(sealed.chunks));
     const cid = cidForDigest(ciphertextDigest);
     const binaryString = bytesToBinaryString(rawBytes);
-    let spf: string | null = null; let dkim: string | null = null; let dmarc: string | null = null;
-    let signals: unknown[] = [];
-    try {
-      const parts = messageParts(parseMime(binaryString));
-      spf = kwOf(parts[":spf"]); dkim = kwOf(parts[":dkim"]); dmarc = kwOf(parts[":dmarc"]);
-      signals = []; 
-    } catch { spf = null; dkim = null; dmarc = null; signals = []; }
+    const parsedParts = messagePartsSafe(binaryString);
+    const spf = kwOf(parsedParts[":spf"]);
+    const dkim = kwOf(parsedParts[":dkim"]);
+    const dmarc = kwOf(parsedParts[":dmarc"]);
+    const signals: unknown[] = [];
     const custody = recipient.custody && recipient.custody.length > 0 ? recipient.custody : "server";
     const indexInput = {
       inbox: inboxId, id: shortId,
@@ -331,7 +329,7 @@ export async function handleEmail(message: InboundMessage, env: Env): Promise<vo
     const onlyIf = { onlyIf: { etagDoesNotMatch: "*" } } as R2PutOptions;
     const puts: Promise<R2Object | null>[] = [];
     sealed.chunks.forEach((chunk, i) => { puts.push(env.MAIL_BUCKET.put(keyNameFor(inboxId, shortId, "raw/" + i), chunk, onlyIf)); });
-    const parsedPayload = sealedPayload(messagePartsSafe(binaryString), plaintextDigest);
+    const parsedPayload = sealedPayload(parsedParts, plaintextDigest);
     const parsedSealed = await sealRaw(objectId + ":parsed", new TextEncoder().encode(toEdn(parsedPayload)), plaintextDigest, recipient.id, recipient.pub);
     parsedSealed.chunks.forEach((chunk, i) => { puts.push(env.MAIL_BUCKET.put(keyNameFor(inboxId, shortId, "parsed/" + i), chunk, onlyIf)); });
     const envelopeJson = JSON.stringify({
@@ -374,7 +372,7 @@ export async function health(env: Env, timeoutMs = HEALTH_TIMEOUT_MS): Promise<R
   ]);
   const ok = directory && mailStore;
   return new Response(JSON.stringify({ ok, service: "awai-email-inbound", checks: { directory, mailStore }, allowedDomains: ["email.awai.network"], zeroAccess: true }), {
-    status: ok ? 200 : 503, headers: { "content-type": "application/json", "cache-control": "no-store" },
+    status: ok ? 200 : 503, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 }
 
@@ -390,9 +388,14 @@ function hasBearerToken(request: Request): boolean {
   return trimmed.slice(7).trim().length > 0;
 }
 
+function normalizePathname(pathname: string): string {
+  const collapsed = pathname.replace(/\/{2,}/g, "/");
+  return collapsed.length > 1 && collapsed.endsWith("/") ? collapsed.slice(0, -1) : collapsed;
+}
+
 function requiresBearerMessageAuth(method: string, pathname: string): boolean {
-  if ((method === "GET" || method === "POST") && MESSAGE_LIST_RE.test(pathname)) return true;
-  if (method === "GET" && MESSAGE_ITEM_RE.test(pathname)) return true;
+  if ((method === "GET" || method === "POST" || method === "HEAD") && MESSAGE_LIST_RE.test(pathname)) return true;
+  if ((method === "GET" || method === "HEAD") && MESSAGE_ITEM_RE.test(pathname)) return true;
   return false;
 }
 
@@ -400,7 +403,8 @@ export default {
   async email(message: InboundMessage, env: Env): Promise<void> { await handleEmail(message, env); },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (request.method === "OPTIONS" && (url.pathname === "/health" || url.pathname.startsWith("/v1/"))) {
+    const normalizedPath = normalizePathname(url.pathname);
+    if (request.method === "OPTIONS" && (url.pathname === "/health" || normalizedPath.startsWith("/v1/"))) {
       return handleCorsPreflight(request);
     }
     const dairi = handleDairiMailRequest(request);
@@ -408,10 +412,10 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return withCors(request, await health(env));
     }
-    if (url.pathname === "/v1/outbound/status") {
+    if (normalizedPath === "/v1/outbound/status") {
       return withCors(request, handleOutboundStatus(request, env));
     }
-    const sendMatch = INBOX_SEND_RE.exec(url.pathname);
+    const sendMatch = INBOX_SEND_RE.exec(normalizedPath);
     if (sendMatch) {
       let decodedInbox: string;
       try {
@@ -421,19 +425,19 @@ export default {
           request,
           new Response(JSON.stringify({ ok: false, error: "invalid-inbox-id" }), {
             status: 400,
-            headers: { "content-type": "application/json", "cache-control": "no-store" },
+            headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
           }),
         );
       }
       return withCors(request, await handleInboxSend(request, env, decodedInbox));
     }
-    if (url.pathname.startsWith("/v1/")) {
-      if (requiresBearerMessageAuth(request.method, url.pathname) && !hasBearerToken(request)) {
+    if (normalizedPath.startsWith("/v1/")) {
+      if (requiresBearerMessageAuth(request.method, normalizedPath) && !hasBearerToken(request)) {
         return withCors(
           request,
           new Response(JSON.stringify({ ok: false, error: "mail-relay.authz/missing-key", basis: null }), {
             status: 401,
-            headers: { "content-type": "application/json", "cache-control": "no-store" },
+            headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
           }),
         );
       }
@@ -442,7 +446,7 @@ export default {
           request,
           new Response(JSON.stringify({ ok: false, error: "relay-upstream-unavailable" }), {
             status: 503,
-            headers: { "content-type": "application/json", "cache-control": "no-store" },
+            headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
           }),
         );
       }
@@ -454,7 +458,7 @@ export default {
           request,
           new Response(JSON.stringify({ ok: false, error: "relay-upstream-error" }), {
             status: 502,
-            headers: { "content-type": "application/json", "cache-control": "no-store" },
+            headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
           }),
         );
       }
@@ -463,7 +467,7 @@ export default {
       request,
       new Response(JSON.stringify({ ok: false, error: "not-found" }), {
         status: 404,
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
       }),
     );
   },

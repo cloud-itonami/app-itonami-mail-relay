@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, { health, handleEmail, type Env, type InboundMessage } from "../src/index.js";
 import { parseEdn, toEdn, kw } from "../src/edn.js";
-import { openRaw, sha256Hex, b64url, type EnvelopeDescriptor } from "../src/seal.js";
+import { openRaw, sealRaw, sha256Hex, b64url, type EnvelopeDescriptor } from "../src/seal.js";
+import { decodeBase64, MAX_MIME_DEPTH, MAX_MIME_PARTS, parseMime } from "../src/mime.js";
 import { objectKeys, cidForDigest } from "../src/store.js";
 
 const SUBJECT = "SECRET_SUBJECT_ZEBRA_12345";
@@ -237,4 +238,99 @@ test("health answers 503 and names the store that fails, hangs or is not bound",
   const r2 = new FakeR2(); r2.head = () => new Promise(() => {});
   assert.deepEqual(await read(makeEnv(undefined, r2).env), [503, false, true, false]);
   assert.deepEqual(await read({} as Env), [503, false, false, false]);
+});
+
+test("deeply nested MIME and sibling part bombs are bounded and raw still seals byte-exact", async () => {
+  let nested = "Content-Type: text/plain\r\n\r\nleaf";
+  for (let i = 0; i < 80; i++) {
+    const b = "b" + i;
+    nested = `Content-Type: multipart/mixed; boundary=${b}\r\n\r\n--${b}\r\n${nested}\r\n--${b}--`;
+  }
+  const parsedNested = parseMime(nested);
+  let depth = 0;
+  let cur = parsedNested;
+  let sawDepthExceeded = false;
+  while (cur.parts && cur.parts.length > 0) {
+    depth++;
+    const next = cur.parts[0];
+    if (next.malformed && next.malformed.name === "mime-depth-exceeded") {
+      sawDepthExceeded = true;
+      break;
+    }
+    cur = next;
+  }
+  assert.equal(sawDepthExceeded, true);
+  assert.equal(depth, MAX_MIME_DEPTH + 1);
+
+  const { priv, pubB64 } = await setupKeys();
+  const kv = new FakeKV(); const r2 = new FakeR2();
+  seedBox(kv, { inbox: "inbox_nested", canonical: "box@mail.itonami.cloud", pub: pubB64 });
+  const rawNested = new TextEncoder().encode("From: a@example.com\r\nTo: box@email.awai.network\r\n" + nested);
+  const msg = makeMessage("box@email.awai.network", rawNested);
+  await handleEmail(msg, makeEnv(kv, r2).env);
+  assert.equal(msg.rejected, null);
+  const ks = objectKeys("inbox_nested", (await sha256Hex(rawNested)).slice(0, 16));
+  const envJson = JSON.parse(r2.map.get(ks.envelope) as string) as { raw: EnvelopeDescriptor };
+  const opened = await openRaw(envJson.raw, "did:key:z6MkTestOwner", priv, [r2.map.get(ks.raw + "/0") as Uint8Array]);
+  assert.deepEqual([...opened], [...rawNested]);
+
+  const chunks: string[] = [];
+  for (let i = 0; i < 350; i++) {
+    chunks.push(`--many\r\nContent-Type: text/plain\r\n\r\np${i}\r\n`);
+  }
+  const manyRaw = `Content-Type: multipart/mixed; boundary=many\r\n\r\n${chunks.join("")}--many--`;
+  const parsedMany = parseMime(manyRaw);
+  assert.ok(parsedMany.parts);
+  assert.equal(parsedMany.parts.length, MAX_MIME_PARTS);
+  const last = parsedMany.parts[parsedMany.parts.length - 1];
+  assert.equal(last.malformed?.name, "mime-part-limit-exceeded");
+});
+
+test("streaming decodeBase64 preserves standard, whitespace, and partial outputs", () => {
+  assert.equal(decodeBase64("SGVsbG8="), "Hello");
+  assert.equal(decodeBase64("SGVs\r\nbG8 \t!"), "Hello");
+  assert.equal(decodeBase64("SGVsbA=="), "Hell");
+  assert.equal(decodeBase64("SGVsbA"), "Hell");
+  assert.equal(decodeBase64("YQ"), "a");
+});
+
+test("overlong, non-ASCII, and control recipient addresses reject zero KV zero R2", async () => {
+  const cases = [
+    "a".repeat(65) + "@email.awai.network",
+    "a".repeat(60) + "@" + ("x".repeat(60) + ".").repeat(4) + "email.awai.network",
+    "user@" + "x".repeat(64) + ".email.awai.network",
+    "bücher@email.awai.network",
+    "user\r\n@email.awai.network",
+    "user\x7f@email.awai.network",
+  ];
+  for (const to of cases) {
+    const kv = new FakeKV(); const r2 = new FakeR2();
+    const msg = makeMessage(to, rawMessage("box@email.awai.network"));
+    await handleEmail(msg, makeEnv(kv, r2).env);
+    assert.equal(msg.rejected, "unparseable-recipient", to);
+    assert.equal(kv.reads, 0, to);
+    assert.equal(r2.writes, 0, to);
+  }
+});
+
+test("deeply nested EDN throws EDN nesting depth exceeded", () => {
+  const deepVec = "[".repeat(70) + "]".repeat(70);
+  assert.throws(() => parseEdn(deepVec), /EDN nesting depth exceeded/);
+  const deepMap = "{:a ".repeat(70) + "1" + "}".repeat(70);
+  assert.throws(() => parseEdn(deepMap), /EDN nesting depth exceeded/);
+});
+
+test("openRaw rejects unsupported envelope params, bad ephPub length, and out-of-range nonce-epoch", async () => {
+  const { priv, pubB64 } = await setupKeys();
+  const sealed = await sealRaw("mail:test:2026-12-29T00:00:00Z:0000000000000000:raw", new Uint8Array([1, 2, 3]), "0".repeat(64), "did:key:z6MkTestOwner", pubB64);
+  await assert.rejects(() => openRaw({ ...sealed.envelope, "envelope/version": 2 }, "did:key:z6MkTestOwner", priv, sealed.chunks), /unsupported envelope version/);
+  await assert.rejects(() => openRaw({ ...sealed.envelope, "envelope/alg": "aes-128-gcm" }, "did:key:z6MkTestOwner", priv, sealed.chunks), /unsupported envelope alg/);
+  await assert.rejects(() => openRaw({ ...sealed.envelope, "envelope/kem": "ml-kem-768" }, "did:key:z6MkTestOwner", priv, sealed.chunks), /unsupported envelope kem/);
+  await assert.rejects(() => openRaw({ ...sealed.envelope, "envelope/nonce-epoch": -1 }, "did:key:z6MkTestOwner", priv, sealed.chunks), /invalid nonce epoch/);
+  await assert.rejects(() => openRaw({ ...sealed.envelope, "envelope/nonce-epoch": 0x100000000 }, "did:key:z6MkTestOwner", priv, sealed.chunks), /invalid nonce epoch/);
+  const badEph = {
+    ...sealed.envelope,
+    "envelope/recipients": [{ ...sealed.envelope["envelope/recipients"][0], "recipient/ephemeral-pub": b64url(new Uint8Array(16)) }],
+  };
+  await assert.rejects(() => openRaw(badEph, "did:key:z6MkTestOwner", priv, sealed.chunks), /ephemeral pub length/);
 });
