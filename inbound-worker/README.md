@@ -34,6 +34,41 @@ Binding to `app-mail-relay`. Existing `app-mail-relay` secrets, `/webhooks/resen
 `RELAY_DIR` KV values, R2 `MAIL_BUCKET`, and `email.awai.network` Email Routing
 remain untouched.
 
+## Outbound Send & Provider Status (`AWAI-4778` Phase 2)
+
+- `GET /v1/outbound/status` (allowlisted CORS, `cache-control: no-store`):
+  returns `{ ok: true, internalAwaiToAwai: true, externalProviders: { resend, sendEmail, ses }, fromDomains }`
+  with boolean flags only and zero secrets.
+- `POST /v1/inboxes/{inbox}/send` (strict Bearer auth matched against
+  `:mail-relay.account/key-digest` in `RELAY_DIR`):
+  - **Mode A (internal Awai-to-Awai zero-access delivery)**: accepts only
+    client-sealed `envelope` (`raw` + `parsed` descriptors) and ciphertext
+    chunks (`raw`/`parsed`). Plaintext fields (`subject`, `body`, `html`,
+    `text`, etc.) are rejected `400 fail-closed`. Verifies recipient X25519
+    public key presence in the envelope, stores ciphertext-only objects in
+    recipient R2 (`mail/<recipientInbox>/<shortId>/...` + `index/<recipientInbox>/<shortId>`),
+    enforces `X-Idempotency-Key`, payload size cap (`MAX_MESSAGE_BYTES`),
+    per-inbox hourly rate limit (`OUTBOUND_RATE_LIMIT_PER_HOUR`, default `60`),
+    and returns a hashed (or Ed25519-signed when `RELAY_SIGNING_KEY` is bound)
+    `mail-relay.delivery-receipt.v1` receipt.
+  - **Mode B (external recipient outbound adapter)**: routes via `RESEND_API_KEY`,
+    Cloudflare Email Workers `SEND_EMAIL`, or AWS SES v2 SigV4 (`SES_ACCESS_KEY_ID`,
+    `SES_SECRET_ACCESS_KEY`, `SES_REGION`). When unconfigured, fails closed with
+    HTTP `503` `{ ok: false, error: "mail-relay.outbound/provider-not-configured", providers, requiresOwner: true }`.
+
+To enable external outbound sending later (owner action, never commit secrets):
+
+```text
+cd inbound-worker
+wrangler secret put RESEND_API_KEY
+# Or AWS SES v2:
+wrangler secret put SES_ACCESS_KEY_ID
+wrangler secret put SES_SECRET_ACCESS_KEY
+# (plus SES_REGION var in wrangler.jsonc or secret)
+# Optional Ed25519 delivery receipt signing key (PKCS#8 base64/base64url):
+wrangler secret put RELAY_SIGNING_KEY
+```
+
 ## Checks
 
 ```text
