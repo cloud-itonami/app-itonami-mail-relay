@@ -197,7 +197,8 @@ export function toEdn(value: unknown): string {
   if (typeof value === "object") {
     const parts: string[] = [];
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      parts.push(k + " " + toEdn(v));
+      const encodedKey = k.startsWith(":") ? k : escapeString(k);
+      parts.push(encodedKey + " " + toEdn(v));
     }
     return "{" + parts.join(" ") + "}";
   }

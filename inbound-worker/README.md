@@ -29,3 +29,17 @@ pnpm run typecheck
 pnpm test
 wrangler deploy --dry-run
 ```
+
+## Mailbox key custody CLI
+
+`src/mailbox-cli.ts` (`pnpm run mailbox-cli`) manages X25519 key generation into
+Kagitaba (via a `0600` FIFO, zero plaintext on disk and zero secrets in argv),
+canonical `RELAY_DIR` KV registration planning, fail-closed KV entry validation,
+and zero-access decrypt verification (private key via `--key-stdin` or `--key-fd`).
+
+```text
+node out/src/mailbox-cli.js keygen --address inbound@email.awai.network --inbox inbox_awai_inbound --kagitaba-title "awai-email-inbound inbound@email.awai.network x25519 private" --kagitaba-compartment fleet
+node out/src/mailbox-cli.js plan-registration --entry inbound@email.awai.network:inbox_awai_inbound:<pub>:<did> --entry j@email.awai.network:inbox_awai_j:<pub>:<did>
+node out/src/mailbox-cli.js verify-kv-entry --key address:inbound@mail.itonami.cloud < entry.edn
+node out/src/mailbox-cli.js decrypt --dir <fixture-dir> --index <index.edn> --key-stdin
+```
