@@ -49,9 +49,10 @@ import {
   objectKeys,
 } from "./store.js";
 
-export type ExternalProviderName = "resend" | "sendEmail" | "ses";
+export type ExternalProviderName = "decentralizedRelay" | "resend" | "sendEmail" | "ses";
 
 export interface ExternalProviderFlags {
+  decentralizedRelay: boolean;
   resend: boolean;
   sendEmail: boolean;
   ses: boolean;
@@ -70,6 +71,9 @@ export interface OutboundEnv {
   RESEND_API_KEY?: string;
   RESEND_API_BASE?: string;
   SEND_EMAIL?: SendEmailBinding;
+  DECENTRALIZED_MTA_URL?: string;
+  DECENTRALIZED_MTA_SIGNING_KEY?: string;
+  DECENTRALIZED_MTA_SIGNER_ID?: string;
   SES_ACCESS_KEY_ID?: string;
   SES_SECRET_ACCESS_KEY?: string;
   SES_REGION?: string;
@@ -353,14 +357,47 @@ export function internalDomainsSet(env: OutboundEnv): Set<string> {
   return new Set(fromDomainsList(env));
 }
 
+function isHttpsUrl(raw: string | undefined): boolean {
+  if (typeof raw !== "string" || raw.trim().length === 0) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return "[" + value.map((item) => stableJson(item)).join(",") + "]";
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return (
+    "{" +
+    keys
+      .filter((k) => obj[k] !== undefined)
+      .map((k) => JSON.stringify(k) + ":" + stableJson(obj[k]))
+      .join(",") +
+    "}"
+  );
+}
+
 export function detectExternalProviders(env: OutboundEnv): ExternalProviderFlags {
+  const decentralizedRelay =
+    isHttpsUrl(env.DECENTRALIZED_MTA_URL) &&
+    nonEmptyEnv(env.DECENTRALIZED_MTA_SIGNING_KEY) &&
+    nonEmptyEnv(env.DECENTRALIZED_MTA_SIGNER_ID);
   const resend = nonEmptyEnv(env.RESEND_API_KEY);
   const sendEmail = Boolean(env.SEND_EMAIL && typeof env.SEND_EMAIL.send === "function");
   const ses =
     nonEmptyEnv(env.SES_ACCESS_KEY_ID) &&
     nonEmptyEnv(env.SES_SECRET_ACCESS_KEY) &&
     nonEmptyEnv(env.SES_REGION);
-  return { resend, sendEmail, ses };
+  return { decentralizedRelay, resend, sendEmail, ses };
 }
 
 /**
@@ -1648,6 +1685,116 @@ async function sendViaSes(
   }
 }
 
+async function sendViaDecentralizedRelay(
+  env: OutboundEnv,
+  payload: {
+    from: string;
+    to: string[];
+    cc: string[];
+    replyTo?: string;
+    subject: string;
+    text?: string;
+    html?: string;
+    dateIso: string;
+    idempotencyKeyHash: string | null;
+  },
+): Promise<{ ok: true; messageId: string } | { ok: false; upstreamStatus: number }> {
+  if (!isHttpsUrl(env.DECENTRALIZED_MTA_URL)) {
+    return { ok: false, upstreamStatus: 503 };
+  }
+  const signerId = env.DECENTRALIZED_MTA_SIGNER_ID?.trim() ?? "";
+  const pkcs8 = env.DECENTRALIZED_MTA_SIGNING_KEY
+    ? decodeKeyBytes(env.DECENTRALIZED_MTA_SIGNING_KEY)
+    : null;
+  if (!signerId || !pkcs8) {
+    return { ok: false, upstreamStatus: 503 };
+  }
+
+  let signingKey: CryptoKey;
+  try {
+    signingKey = await crypto.subtle.importKey(
+      "pkcs8",
+      pkcs8 as BufferSource,
+      { name: "Ed25519" },
+      false,
+      ["sign"],
+    );
+  } catch {
+    return { ok: false, upstreamStatus: 503 };
+  }
+
+  const atIdx = payload.from.lastIndexOf("@");
+  const allowedDomain = atIdx >= 0 ? payload.from.slice(atIdx + 1).toLowerCase() : "";
+  if (!allowedDomain) {
+    return { ok: false, upstreamStatus: 400 };
+  }
+  const seedMime = buildSimpleMime(payload);
+  const fallbackDigest = (await sha256Hex(utf8(seedMime))).slice(0, 24);
+  const messageIdHeader = `<${fallbackDigest}@${allowedDomain}>`;
+  const rawRfc5322 = buildSimpleMime({ ...payload, messageIdHeader });
+  const jobId = payload.idempotencyKeyHash
+    ? `mta-${payload.idempotencyKeyHash.slice(0, 32)}`
+    : `mta-${fallbackDigest}`;
+  const expiresAt = new Date(Date.parse(payload.dateIso) + 5 * 60 * 1000).toISOString();
+
+  const unsignedJob = {
+    schema: "awai.decentralized-mta.job.v1" as const,
+    jobId,
+    signerId,
+    senderFrom: payload.from,
+    allowedDomain,
+    recipients: [...payload.to, ...payload.cc],
+    rawRfc5322,
+    createdAt: payload.dateIso,
+    expiresAt,
+    maxAttempts: 2,
+    targetPolicy: "decentralized-pool-only" as const,
+  };
+
+  let sigB64url: string;
+  try {
+    const canonical = `awai.decentralized-mta.job.v1\n${stableJson(unsignedJob)}`;
+    const sigBuf = await crypto.subtle.sign(
+      { name: "Ed25519" },
+      signingKey,
+      utf8(canonical) as BufferSource,
+    );
+    sigB64url = b64url(new Uint8Array(sigBuf));
+  } catch {
+    return { ok: false, upstreamStatus: 503 };
+  }
+
+  const base = env.DECENTRALIZED_MTA_URL!.trim().replace(/\/+$/, "");
+  const fetchFn = env.OUTBOUND_FETCH ?? fetch;
+  try {
+    const res = await fetchFn(base + "/v1/jobs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...unsignedJob,
+        signature: {
+          alg: "ed25519",
+          keyId: signerId,
+          sig: sigB64url,
+        },
+      }),
+    });
+    if (!res.ok) {
+      return { ok: false, upstreamStatus: res.status };
+    }
+    const json = (await res.json().catch(() => null)) as { jobId?: unknown; id?: unknown } | null;
+    const messageId =
+      json && typeof json.jobId === "string" && json.jobId.length > 0
+        ? json.jobId
+        : json && typeof json.id === "string" && json.id.length > 0
+          ? json.id
+          : jobId;
+    return { ok: true, messageId };
+  } catch {
+    return { ok: false, upstreamStatus: 502 };
+  }
+}
+
 async function handleExternalSend(
   env: OutboundEnv,
   senderInboxId: string,
@@ -1662,7 +1809,12 @@ async function handleExternalSend(
   let activeProvider: ExternalProviderName | null = null;
 
   if (requestedRaw !== undefined) {
-    if (requestedRaw !== "resend" && requestedRaw !== "sendEmail" && requestedRaw !== "ses") {
+    if (
+      requestedRaw !== "decentralizedRelay" &&
+      requestedRaw !== "resend" &&
+      requestedRaw !== "sendEmail" &&
+      requestedRaw !== "ses"
+    ) {
       return jsonResponse(400, {
         ok: false,
         error: "mail-relay.outbound/unsupported-provider",
@@ -1673,7 +1825,8 @@ async function handleExternalSend(
       activeProvider = requestedRaw;
     }
   } else {
-    if (providers.resend) activeProvider = "resend";
+    if (providers.decentralizedRelay) activeProvider = "decentralizedRelay";
+    else if (providers.resend) activeProvider = "resend";
     else if (providers.sendEmail) activeProvider = "sendEmail";
     else if (providers.ses) activeProvider = "ses";
   }
@@ -1772,8 +1925,8 @@ async function handleExternalSend(
   if (!rate.allowed) return rate.response;
 
   const dispatchResult =
-    activeProvider === "resend"
-      ? await sendViaResend(env, {
+    activeProvider === "decentralizedRelay"
+      ? await sendViaDecentralizedRelay(env, {
           from: senderFrom,
           to: toAddresses,
           cc: ccList,
@@ -1781,10 +1934,11 @@ async function handleExternalSend(
           subject,
           text,
           html,
-          idempotencyKey,
+          dateIso: nowIso,
+          idempotencyKeyHash,
         })
-      : activeProvider === "sendEmail"
-        ? await sendViaEmailBinding(env, {
+      : activeProvider === "resend"
+        ? await sendViaResend(env, {
             from: senderFrom,
             to: toAddresses,
             cc: ccList,
@@ -1792,18 +1946,29 @@ async function handleExternalSend(
             subject,
             text,
             html,
-            dateIso: nowIso,
+            idempotencyKey,
           })
-        : await sendViaSes(env, {
-            from: senderFrom,
-            to: toAddresses,
-            cc: ccList,
-            replyTo,
-            subject,
-            text,
-            html,
-            dateIso: nowIso,
-          });
+        : activeProvider === "sendEmail"
+          ? await sendViaEmailBinding(env, {
+              from: senderFrom,
+              to: toAddresses,
+              cc: ccList,
+              replyTo,
+              subject,
+              text,
+              html,
+              dateIso: nowIso,
+            })
+          : await sendViaSes(env, {
+              from: senderFrom,
+              to: toAddresses,
+              cc: ccList,
+              replyTo,
+              subject,
+              text,
+              html,
+              dateIso: nowIso,
+            });
 
   if (!dispatchResult.ok) {
     return jsonResponse(502, {

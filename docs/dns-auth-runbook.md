@@ -107,6 +107,9 @@ curl -sS https://relay.itonami.cloud/v1/outbound/status
 
 ---
 
+> **Decentralized Self-Hosted Outbound SMTP (`AWAI-5040`)**
+> Per the 2026-12-31 owner directive, the self-hosted outbound MTA design, anonymized host port-25/PTR probes (`gad` blocked by `AS2527` OP25B), canonical `DesignDecision` scores, multi-node DNS plan (`mta-N.email.awai.network`, `s-mta-N._domainkey.email.awai.network`, `_spf-mta.email.awai.network`), and low-reputation warm-up playbook live in [`docs/decentralized-smtp-design.md`](decentralized-smtp-design.md). The `decentralizedRelay` adapter hook in `inbound-worker/` defaults fail-closed `false` until port-25-open static-IP nodes are provisioned.
+
 ## 4. Rollback Procedures
 
 ### 4.1 Worker Rollback (`awai-email-inbound`)

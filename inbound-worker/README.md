@@ -37,8 +37,10 @@ remain untouched.
 ## Outbound Send & Provider Status (`AWAI-4778` Phase 2)
 
 - `GET /v1/outbound/status` (allowlisted CORS, `cache-control: no-store`):
-  returns `{ ok: true, internalAwaiToAwai: true, externalProviders: { resend, sendEmail, ses }, fromDomains }`
-  with boolean flags only and zero secrets.
+  returns `{ ok: true, internalAwaiToAwai: true, externalProviders: { decentralizedRelay, resend, sendEmail, ses }, fromDomains }`
+  with boolean flags only and zero secrets. (`decentralizedRelay` stays `false`
+  fail-closed unless `DECENTRALIZED_MTA_URL` (`https://`), `DECENTRALIZED_MTA_SIGNING_KEY`,
+  and `DECENTRALIZED_MTA_SIGNER_ID` are all configured.)
 - `POST /v1/inboxes/{inbox}/send` (strict Bearer auth matched against
   `:mail-relay.account/key-digest` in `RELAY_DIR`):
   - **Mode A (internal Awai-to-Awai zero-access delivery)**: accepts only
@@ -51,10 +53,13 @@ remain untouched.
     per-inbox hourly rate limit (`OUTBOUND_RATE_LIMIT_PER_HOUR`, default `60`),
     and returns a hashed (or Ed25519-signed when `RELAY_SIGNING_KEY` is bound)
     `mail-relay.delivery-receipt.v1` receipt.
-  - **Mode B (external recipient outbound adapter)**: routes via `RESEND_API_KEY`,
+  - **Mode B (external recipient outbound adapter)**: routes via
+    `decentralizedRelay` (Ed25519-signed `awai.decentralized-mta.job.v1` HTTPS
+    dispatch to self-hosted Awai MTA nodes, `AWAI-5040`), `RESEND_API_KEY`,
     Cloudflare Email Workers `SEND_EMAIL`, or AWS SES v2 SigV4 (`SES_ACCESS_KEY_ID`,
     `SES_SECRET_ACCESS_KEY`, `SES_REGION`). When unconfigured, fails closed with
-    HTTP `503` `{ ok: false, error: "mail-relay.outbound/provider-not-configured", providers, requiresOwner: true }`.
+    HTTP `503` `{ ok: false, error: "mail-relay.outbound/provider-not-configured", providers, requiresOwner: true }`
+    with zero silent fallback between providers.
 
 To enable external outbound sending later (owner action, never commit secrets):
 

@@ -845,7 +845,7 @@ test("Mode B external recipient fails closed 503 when unconfigured and dispatche
   assert.deepEqual(await unconf.json(), {
     ok: false,
     error: "mail-relay.outbound/provider-not-configured",
-    providers: { resend: false, sendEmail: false, ses: false },
+    providers: { decentralizedRelay: false, resend: false, sendEmail: false, ses: false },
     requiresOwner: true,
   });
   assert.equal(r2.writes, 0);
@@ -1054,7 +1054,7 @@ test("GET /v1/outbound/status returns exact booleans, zero secrets, no-store, an
     assert.deepEqual(await res.json(), {
       ok: true,
       internalAwaiToAwai: true,
-      externalProviders: { resend: false, sendEmail: false, ses: false },
+      externalProviders: { decentralizedRelay: false, resend: false, sendEmail: false, ses: false },
       fromDomains: ["email.awai.network", "mail.itonami.cloud"],
     });
   }
@@ -1092,7 +1092,7 @@ test("GET /v1/outbound/status returns exact booleans, zero secrets, no-store, an
   assert.deepEqual(JSON.parse(cfgText), {
     ok: true,
     internalAwaiToAwai: true,
-    externalProviders: { resend: true, sendEmail: true, ses: true },
+    externalProviders: { decentralizedRelay: false, resend: true, sendEmail: true, ses: true },
     fromDomains: ["email.awai.network", "mail.itonami.cloud"],
   });
 
@@ -1337,4 +1337,151 @@ test("hardening: persona domain spoofing rejected, closed inbox avoids auth orac
   assert.equal(trailingSlashSend.status, 401);
   assert.equal(trailingSlashSend.headers.get("x-content-type-options"), "nosniff");
   assert.equal(trailingSlashSend.headers.get("cache-control"), "no-store");
+});
+
+test("decentralizedRelay fails closed when unconfigured or http://, and dispatches Ed25519-signed job over https://", async () => {
+  const { env } = await seedTwoMailboxes();
+
+  // Unconfigured decentralizedRelay fails closed 503 even when SEND_EMAIL is present (zero silent fallback).
+  const sendEmailOnly: Env = {
+    ...env,
+    SEND_EMAIL: {
+      async send() {
+        throw new Error("SEND_EMAIL must never be called when provider=decentralizedRelay");
+      },
+    },
+  };
+  const uncfgRes = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + SENDER_BEARER_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        provider: "decentralizedRelay",
+        to: "alice@example.com",
+        subject: "Decentralized test",
+        text: "Should fail closed 503",
+      }),
+    }),
+    sendEmailOnly,
+  );
+  assert.equal(uncfgRes.status, 503);
+  const uncfgJson = (await uncfgRes.json()) as {
+    ok: boolean;
+    error: string;
+    requiresOwner: boolean;
+    providers: { decentralizedRelay: boolean; sendEmail: boolean };
+  };
+  assert.equal(uncfgJson.ok, false);
+  assert.equal(uncfgJson.error, "mail-relay.outbound/provider-not-configured");
+  assert.equal(uncfgJson.requiresOwner, true);
+  assert.equal(uncfgJson.providers.decentralizedRelay, false);
+  assert.equal(uncfgJson.providers.sendEmail, true);
+
+  // Generate an Ed25519 signer keypair via WebCrypto.
+  const edPair = (await crypto.subtle.generateKey(
+    { name: "Ed25519" },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  const pkcs8B64 = b64url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", edPair.privateKey)));
+
+  // Insecure http:// URL stays disabled (fail-closed).
+  const httpStatus = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/outbound/status"),
+    {
+      ...env,
+      DECENTRALIZED_MTA_URL: "http://mta-1.email.awai.network",
+      DECENTRALIZED_MTA_SIGNING_KEY: pkcs8B64,
+      DECENTRALIZED_MTA_SIGNER_ID: "worker-primary",
+    },
+  );
+  assert.equal(httpStatus.status, 200);
+  const httpJson = (await httpStatus.json()) as {
+    externalProviders: { decentralizedRelay: boolean };
+  };
+  assert.equal(httpJson.externalProviders.decentralizedRelay, false);
+
+  // Valid https:// URL + Ed25519 key reports true (zero secret leaked) and sends verifiable signed job.
+  let capturedUrl = "";
+  let capturedBody = "";
+  const liveEnv: Env = {
+    ...env,
+    DECENTRALIZED_MTA_URL: "https://mta-1.email.awai.network",
+    DECENTRALIZED_MTA_SIGNING_KEY: pkcs8B64,
+    DECENTRALIZED_MTA_SIGNER_ID: "worker-primary",
+    OUTBOUND_FETCH: async (input, init) => {
+      capturedUrl = String(input);
+      capturedBody = String(init?.body ?? "");
+      return new Response(JSON.stringify({ ok: true, jobId: "mta-accepted-001" }), { status: 202 });
+    },
+  };
+
+  const statusRes = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/outbound/status"),
+    liveEnv,
+  );
+  const statusText = await statusRes.text();
+  assert.ok(!statusText.includes(pkcs8B64));
+  assert.equal(
+    (JSON.parse(statusText) as { externalProviders: { decentralizedRelay: boolean } }).externalProviders
+      .decentralizedRelay,
+    true,
+  );
+
+  const sendRes = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + SENDER_BEARER_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        provider: "decentralizedRelay",
+        to: "alice@example.com",
+        subject: "Self-hosted outbound",
+        text: "Delivered through decentralized pool",
+      }),
+    }),
+    liveEnv,
+  );
+  assert.equal(sendRes.status, 202);
+  const sendText = await sendRes.text();
+  assert.ok(!sendText.includes(pkcs8B64));
+  assert.equal((JSON.parse(sendText) as { provider: string }).provider, "decentralizedRelay");
+  assert.equal((JSON.parse(sendText) as { message_id: string }).message_id, "mta-accepted-001");
+  assert.equal(capturedUrl, "https://mta-1.email.awai.network/v1/jobs");
+
+  // Verify the Ed25519 signature over canonical sorted-key payload.
+  const sentJob = JSON.parse(capturedBody) as Record<string, unknown> & {
+    signature: { alg: string; keyId: string; sig: string };
+  };
+  assert.equal(sentJob.schema, "awai.decentralized-mta.job.v1");
+  assert.equal(sentJob.signature.alg, "ed25519");
+  assert.equal(sentJob.signature.keyId, "worker-primary");
+  const { signature: sigObj, ...unsignedJob } = sentJob;
+  const stable = (v: unknown): string => {
+    if (v === null || typeof v !== "object") return JSON.stringify(v);
+    if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
+    const o = v as Record<string, unknown>;
+    return (
+      "{" +
+      Object.keys(o)
+        .sort()
+        .filter((k) => o[k] !== undefined)
+        .map((k) => JSON.stringify(k) + ":" + stable(o[k]))
+        .join(",") +
+      "}"
+    );
+  };
+  const canonical = `awai.decentralized-mta.job.v1\n${stable(unsignedJob)}`;
+  const sigValid = await crypto.subtle.verify(
+    { name: "Ed25519" },
+    edPair.publicKey,
+    unb64url(sigObj.sig) as BufferSource,
+    new TextEncoder().encode(canonical) as BufferSource,
+  );
+  assert.equal(sigValid, true);
 });
