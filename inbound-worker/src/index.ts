@@ -49,6 +49,9 @@ export interface Env {
   RESEND_API_KEY?: string;
   RESEND_API_BASE?: string;
   SEND_EMAIL?: SendEmailBinding;
+  DECENTRALIZED_MTA_URL?: string;
+  DECENTRALIZED_MTA_SIGNING_KEY?: string;
+  DECENTRALIZED_MTA_SIGNER_ID?: string;
   SES_ACCESS_KEY_ID?: string;
   SES_SECRET_ACCESS_KEY?: string;
   SES_REGION?: string;

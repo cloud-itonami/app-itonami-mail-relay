@@ -1,0 +1,20 @@
+{
+  "name": "@cloud-itonami/decentralized-mta",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.17.1",
+  "description": "Decentralized self-hosted outbound SMTP MTA MVP for Awai / Tayori (Ed25519 signed dispatch, RFC 6376/8463 DKIM, STARTTLS direct-MX client, multi-node failover and reputation quarantine).",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "cli": "node out/src/cli.js",
+    "test": "pnpm run build && node --test out/test/dkim.test.js out/test/ontology-auth.test.js out/test/e2e-smtp.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.2",
+    "typescript": "5.9.3"
+  }
+}
