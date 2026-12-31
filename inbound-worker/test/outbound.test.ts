@@ -920,7 +920,7 @@ test("Mode B external recipient fails closed 503 when unconfigured and dispatche
     upstreamStatus: 500,
   });
 
-  // SEND_EMAIL binding mock.
+  // SEND_EMAIL binding mock (structured EmailMessageBuilder + error fail-closed).
   const sentMessages: unknown[] = [];
   const cfEnv: Env = {
     ...env,
@@ -940,15 +940,61 @@ test("Mode B external recipient fails closed 503 when unconfigured and dispatche
       },
       body: JSON.stringify({
         to: "carol@example.com",
+        cc: ["cc@example.com"],
+        replyTo: "reply@email.awai.network",
         subject: "Via CF Email",
         text: "Hello CF",
+        html: "<p>Hello CF</p>",
       }),
     }),
     cfEnv,
   );
   assert.equal(cfRes.status, 202);
   assert.equal(sentMessages.length, 1);
+  assert.deepEqual(sentMessages[0], {
+    from: "j@email.awai.network",
+    to: ["carol@example.com"],
+    cc: ["cc@example.com"],
+    replyTo: "reply@email.awai.network",
+    subject: "Via CF Email",
+    text: "Hello CF",
+    html: "<p>Hello CF</p>",
+  });
   assert.equal(((await cfRes.json()) as { provider: string; message_id: string }).message_id, "cf_msg_456");
+
+  const cfFailTextSecret = "cf_secret_body_never_echo_999";
+  const cfFailEnv: Env = {
+    ...env,
+    SEND_EMAIL: {
+      async send() {
+        throw new Error(`destination unverified: ${cfFailTextSecret}`);
+      },
+    },
+  };
+  const cfFailRes = await worker.fetch(
+    new Request("https://relay.itonami.cloud/v1/inboxes/inbox_awai_j/send", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + SENDER_BEARER_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        to: "carol@example.com",
+        subject: "Via CF Fail",
+        text: cfFailTextSecret,
+      }),
+    }),
+    cfFailEnv,
+  );
+  assert.equal(cfFailRes.status, 502);
+  const cfFailBody = await cfFailRes.text();
+  assert.ok(!cfFailBody.includes(cfFailTextSecret));
+  assert.deepEqual(JSON.parse(cfFailBody), {
+    ok: false,
+    error: "mail-relay.outbound/provider-failed",
+    provider: "sendEmail",
+    upstreamStatus: 502,
+  });
 
   // AWS SES v2 SigV4 mock.
   const sesSecret = "ses_secret_never_leak_777";

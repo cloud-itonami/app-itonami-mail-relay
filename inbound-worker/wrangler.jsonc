@@ -1,7 +1,7 @@
 {
   "name": "awai-email-inbound",
   "main": "out/src/index.js",
-  "compatibility_date": "2026-08-14",
+  "compatibility_date": "2026-12-28",
   "account_id": "4da88288dc30d9ee257f319d3c33ecf0",
   "workers_dev": false,
   "routes": [
@@ -23,5 +23,8 @@
   ],
   "r2_buckets": [
     { "binding": "MAIL_BUCKET", "bucket_name": "itonami-mail-relay" }
+  ],
+  "send_email": [
+    { "name": "SEND_EMAIL" }
   ]
 }

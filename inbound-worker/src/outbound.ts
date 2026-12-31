@@ -1448,12 +1448,14 @@ function buildSimpleMime(payload: {
   text?: string;
   html?: string;
   dateIso: string;
+  messageIdHeader?: string;
 }): string {
   const lines = [
     `From: ${payload.from}`,
     `To: ${payload.to.join(", ")}`,
     ...(payload.cc.length > 0 ? [`Cc: ${payload.cc.join(", ")}`] : []),
     ...(payload.replyTo ? [`Reply-To: ${payload.replyTo}`] : []),
+    ...(payload.messageIdHeader ? [`Message-ID: ${payload.messageIdHeader}`] : []),
     `Subject: ${payload.subject}`,
     `Date: ${new Date(payload.dateIso).toUTCString()}`,
     "MIME-Version: 1.0",
@@ -1464,6 +1466,14 @@ function buildSimpleMime(payload: {
     payload.html !== undefined ? payload.html : (payload.text ?? ""),
   ];
   return lines.join("\r\n");
+}
+
+function isLegacyEmailMessageError(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  if (err instanceof Error && /EmailMessage|raw mime|expected.*EmailMessage/i.test(err.message)) {
+    return true;
+  }
+  return false;
 }
 
 async function sendViaEmailBinding(
@@ -1479,7 +1489,35 @@ async function sendViaEmailBinding(
     dateIso: string;
   },
 ): Promise<{ ok: true; messageId: string } | { ok: false; upstreamStatus: number }> {
-  const rawMime = buildSimpleMime(payload);
+  const atIdx = payload.from.lastIndexOf("@");
+  const fromDomain = atIdx >= 0 ? payload.from.slice(atIdx + 1) : "email.awai.network";
+  const seedMime = buildSimpleMime(payload);
+  const fallbackDigest = (await sha256Hex(utf8(seedMime))).slice(0, 16);
+  const messageIdHeader = `<${fallbackDigest}@${fromDomain}>`;
+
+  const builderMsg: Record<string, unknown> = {
+    from: payload.from,
+    to: payload.to,
+    subject: payload.subject,
+  };
+  if (payload.cc.length > 0) builderMsg["cc"] = payload.cc;
+  if (payload.replyTo) builderMsg["replyTo"] = payload.replyTo;
+  if (payload.text !== undefined) builderMsg["text"] = payload.text;
+  if (payload.html !== undefined) builderMsg["html"] = payload.html;
+
+  try {
+    const res = (await env.SEND_EMAIL!.send(builderMsg)) as { messageId?: unknown } | undefined;
+    const msgId = res && typeof res.messageId === "string" && res.messageId.length > 0
+      ? res.messageId
+      : `cf-email-${fallbackDigest}`;
+    return { ok: true, messageId: msgId };
+  } catch (err) {
+    if (!isLegacyEmailMessageError(err)) {
+      return { ok: false, upstreamStatus: 502 };
+    }
+  }
+
+  const rawMime = buildSimpleMime({ ...payload, messageIdHeader });
   let EmailMessageCtor: (new (from: string, to: string, raw: string) => unknown) | null = null;
   try {
     const cfEmail = (await import("cloudflare:email")) as {
@@ -1491,20 +1529,20 @@ async function sendViaEmailBinding(
   } catch {
     EmailMessageCtor = null;
   }
+  if (!EmailMessageCtor) {
+    return { ok: false, upstreamStatus: 502 };
+  }
 
   try {
     let lastId: string | null = null;
     const allTargets = [...payload.to, ...payload.cc];
     for (const recipient of allTargets) {
-      const msg = EmailMessageCtor
-        ? new EmailMessageCtor(payload.from, recipient, rawMime)
-        : { from: payload.from, to: recipient, raw: rawMime };
+      const msg = new EmailMessageCtor(payload.from, recipient, rawMime);
       const res = (await env.SEND_EMAIL!.send(msg)) as { messageId?: unknown } | undefined;
       if (res && typeof res.messageId === "string" && res.messageId.length > 0) {
         lastId = res.messageId;
       }
     }
-    const fallbackDigest = (await sha256Hex(utf8(rawMime))).slice(0, 16);
     return { ok: true, messageId: lastId ?? `cf-email-${fallbackDigest}` };
   } catch {
     return { ok: false, upstreamStatus: 502 };
