@@ -36,7 +36,7 @@ export interface DairiMailChannelBody {
 }
 
 const CAPABILITIES: readonly DairiMailCapability[] = [
-  { nouryoku: "hiraku", jotai: "live", michi: "/v1/inboxes", requiresOwner: false },
+  { nouryoku: "hiraku", jotai: "gate", michi: "/v1/inboxes", requiresOwner: true },
   { nouryoku: "tojiru", jotai: "live", michi: "/v1/inboxes/{id}/close", requiresOwner: false },
   { nouryoku: "kaeru", jotai: "live", michi: "/v1/inboxes/{id}/keys/rotate", requiresOwner: false },
   { nouryoku: "kao", jotai: "live", michi: "/v1/inboxes/{id}/personas", requiresOwner: false },
