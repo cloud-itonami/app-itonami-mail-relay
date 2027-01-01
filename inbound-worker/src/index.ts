@@ -43,6 +43,8 @@ export interface Env {
   RELAY_DIR: KVNamespace;
   MAIL_BUCKET: R2Bucket;
   RELAY_UPSTREAM?: UpstreamFetcher;
+  /** did:key roots that may open a mailbox, separated by commas. Empty means nobody. */
+  RELAY_INVITER_ROOTS?: string;
   ALLOWED_INBOUND_DOMAINS?: string;
   CANONICAL_MAIL_DOMAIN?: string;
   MAX_MESSAGE_BYTES?: string;
@@ -393,6 +395,29 @@ function normalizePathname(pathname: string): string {
   return collapsed.length > 1 && collapsed.endsWith("/") ? collapsed.slice(0, -1) : collapsed;
 }
 
+/** Opening a mailbox, in any spelling. app-mail-relay checks the signature; this is the first look. */
+export function opensInbox(method: string, pathname: string): boolean {
+  if (method.toLowerCase() !== "post") return false;
+  let path = pathname;
+  for (let i = 0; i < 4; i++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(path);
+    } catch {
+      break;
+    }
+    if (next === path) break;
+    path = next;
+  }
+  const parts = path.toLowerCase().split(/[/\\]/).map((s) => s.trim()).filter((s) => s !== "");
+  return parts.length === 2 && parts[0] === "v1" && parts[1] === "inboxes";
+}
+
+function namesListedRoot(request: Request, env: Env): boolean {
+  const root = request.headers.get("x-relay-root")?.trim() ?? "";
+  return root !== "" && (env.RELAY_INVITER_ROOTS ?? "").split(",").some((s) => s.trim() === root);
+}
+
 function requiresBearerMessageAuth(method: string, pathname: string): boolean {
   if ((method === "GET" || method === "POST" || method === "HEAD") && MESSAGE_LIST_RE.test(pathname)) return true;
   if ((method === "GET" || method === "HEAD") && MESSAGE_ITEM_RE.test(pathname)) return true;
@@ -406,6 +431,15 @@ export default {
     const normalizedPath = normalizePathname(url.pathname);
     if (request.method === "OPTIONS" && (url.pathname === "/health" || normalizedPath.startsWith("/v1/"))) {
       return handleCorsPreflight(request);
+    }
+    if (opensInbox(request.method, url.pathname) && !namesListedRoot(request, env)) {
+      return withCors(
+        request,
+        new Response(JSON.stringify({ ok: false, error: "mail-relay/root-not-listed" }), {
+          status: 403,
+          headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
+        }),
+      );
     }
     const dairi = handleDairiMailRequest(request);
     if (dairi) return withCors(request, dairi);
