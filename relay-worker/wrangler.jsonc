@@ -1,0 +1,16 @@
+{
+  "name": "app-mail-relay",
+  "account_id": "4da88288dc30d9ee257f319d3c33ecf0",
+  "main": "out/index.js",
+  // The program is uploaded byte for byte: no bundling, two modules.
+  "no_bundle": true,
+  "base_dir": "out",
+  "find_additional_modules": true,
+  "rules": [{ "type": "ESModule", "globs": ["**/*.js"] }],
+  "compatibility_date": "2026-08-14",
+  "workers_dev": false,
+  "routes": [{ "pattern": "relay.itonami.cloud", "custom_domain": true }],
+  "r2_buckets": [{ "binding": "MAIL_BUCKET", "bucket_name": "itonami-mail-relay" }],
+  "kv_namespaces": [{ "binding": "RELAY_DIR", "id": "0294a631b99f49348beb5f407e2e2355" }],
+  "observability": { "enabled": true }
+}

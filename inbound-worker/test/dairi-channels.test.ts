@@ -9,7 +9,7 @@ test("dairi mail channel lists existing mail-relay surfaces as meeru channel", a
   assert.equal(body.channel.id, "meeru");
   assert.equal(body.channel.kizon, "cloud-itonami/app-itonami-mail-relay");
   assert.equal(body.channel.mukashiMichi, "/v1/inboxes");
-  assert.ok(body.capabilities.some((c) => c.nouryoku === "hiraku" && c.jotai === "live"));
+  assert.ok(body.capabilities.some((c) => c.nouryoku === "hiraku" && c.jotai === "gate" && c.requiresOwner));
   assert.ok(body.capabilities.some((c) => c.nouryoku === "ichiran" && c.michi === "/v1/dairi/channels"));
   assert.deepEqual(body.gates, ["phone-channel", "payment-channel"]);
 });
